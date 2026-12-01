@@ -60,3 +60,11 @@ GATEWAY_PORT=8201 FRONTEND_PORT=3201 NGINX_PORT=2127 ./scripts/serve.sh --dev --
 核对变量名后，配置引用的 `LLM_MODEL_BASIC`、`LLM_BASE_URL`、`LLM_API_KEY2` 在本目录 `.env` 均有非空值；没有读取或记录密钥值。将 `.env` 权限收紧为 0600，仅重启本实例 Gateway（8201），`/api/models` 随后返回 200，列出 `deepseek-v4-flash`。使用仓库 `create_chat_model` 对无报告内容的短句“请只回复：连接成功”做一次实际模型连通测试，返回“连接成功”，输入 36、输出 23、总计 59 tokens。
 
 这份精简 `config.yaml` 起初仅有文件读写工具。报告研究在 `sp/report/hooks.py` 明确要求 `web_fetch`；已按 `config.example.yaml` 为本地配置补入默认 `web_search`（DuckDuckGo）和 `web_fetch`（Jina），`AppConfig.from_file` 验证两个工具可解析。该配置仍被 Git 忽略，网页检索与完整报告流程尚未实际调用。之前“模型配置为空”的段落只描述首次启动状态；当前模型短请求已通过。
+
+## 普通非报告任务实测（02:25 UTC）
+
+- 执行者：Codex 通过 Playwright 操作本实例真实页面；不是模拟 API。新会话输入固定原文：`帮我完整介绍python`。会话地址：`http://123.59.6.243:2127/workspace/chats/cc4fc54d-6e10-4262-aba6-8d03f7f6e11e`，run ID：`b6da64d3-b672-47a7-a954-dd56fc777666`。
+- 发送后约 2.6 秒，页面跳转到该会话，显示 `RECALL_MEMORY` 步骤和 `Thinking...`；[发送后截图](experience-20261201-python-submitted.png)。浏览器请求 `/runs/stream` 返回 200。随后后端记录 `success`，创建时间 `02:25:49.361300+00:00`，更新时间 `02:26:15.159367+00:00`，约 25.8 秒。
+- 再次打开同一 URL 后，页面可见完整中文答复，包括语言概念/基础、标准库和第三方库、应用、优势和局限、学习路线、词频示例代码；[刷新后截图](experience-20261201-python-final.png)。该截图的无头浏览器缺中文字形，画面中部分汉字呈方框；从 DOM 读取的正文为正常中文。页面保留用户原文和答复，没有刷新丢失。
+- 后端 `/runs` 记录 `assistant_id=stackplanner`，模型调用 2 次，输入 25,239、输出 3,591、合计 28,830 tokens（页面四舍五入显示 28.8K）；其中 `lead_agent_tokens=26,014`、`subagent_tokens=2,816`。事件流实际子角色仅 `memory_recaller`；未见 Outline、Researcher、Writer。页面未显示报告状态、继续报告控件或 Writer 进度；`/report-view` 返回 `report_view=null`，`/workspace-changes` 显示 `available=false`、新增/修改/删除均为 0。这符合普通问答不生成报告文件的预期。
+- 体验观察：对一条简短说明请求仍出现记忆检索步骤和约 28.8K tokens；这属于可记录的开销现象，单次试验不能据此判断回归。真实从零生成报告、连续改稿、下载的第一项核心流程仍待执行。
