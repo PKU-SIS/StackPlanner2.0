@@ -1,0 +1,76 @@
+default_length_band: 10000
+length_bands:
+  10000:
+    safety_margin_words: 500
+    outline_body_budget_range:
+      min_words: 7800
+      default_words: 8500
+      max_words: 9000
+
+models:
+- name: qwen3.8-27b-local
+  display_name: Qwen3.8-27B (local 8075)
+  use: deerflow.models.qwen27:QwenSPChatModel
+  model: qwen3.8-27b
+  base_url: http://127.0.0.1:8075/v1
+  api_key: EMPTY
+  timeout: 1800.0
+  max_retries: 0
+  max_tokens: 8192
+  stream_usage: true
+  supports_thinking: true
+  supports_vision: false
+  when_thinking_enabled:
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+  when_thinking_disabled:
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+- name: qwen3.8-27b-outline-low
+  display_name: Qwen3.8-27B Outline low
+  use: deerflow.models.qwen27:QwenSPChatModel
+  model: qwen3.8-27b
+  base_url: http://127.0.0.1:8075/v1
+  api_key: EMPTY
+  timeout: 1800.0
+  max_retries: 0
+  max_tokens: 8192
+  stream_usage: true
+  supports_thinking: true
+  supports_vision: false
+  when_thinking_enabled: &id001
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+  when_thinking_disabled: &id002
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+  supports_reasoning_effort: true
+  reasoning_effort: low
+- name: qwen3.8-27b-research-low
+  display_name: Qwen3.8-27B research low
+  use: deerflow.models.qwen27:QwenSPChatModel
+  model: qwen3.8-27b
+  base_url: http://127.0.0.1:8075/v1
+  api_key: EMPTY
+  timeout: 1800.0
+  max_retries: 0
+  max_tokens: 8192
+  stream_usage: true
+  supports_thinking: true
+  supports_vision: false
+  when_thinking_enabled: *id001
+  when_thinking_disabled: *id002
+  supports_reasoning_effort: true
+  reasoning_effort: low
+subagents:
+  agents:
+    sp-outline:
+      model: qwen3.8-27b-outline-low
+    sp-researcher:
+      model: qwen3.8-27b-research-low
+  report_outline_evidence_action: true
+  report_outline_followup_actions: true

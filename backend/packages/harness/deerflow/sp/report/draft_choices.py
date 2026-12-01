@@ -1,6 +1,7 @@
 """Serialize explicit Outline decisions without guessing business intent."""
 
 from copy import deepcopy
+import json
 
 from deerflow.sp.report.ledger import ReportValidationError
 
@@ -27,7 +28,19 @@ def serialize_draft_choices(tree, ledger, *, keep_nodes, rewrite_nodes, drop_nod
                 raise ReportValidationError("Duplicate or conflicting node choices")
             selected[node_id] = action
     if set(selected) != set(current):
-        raise ReportValidationError("Node choices must cover exactly all current drafts; unknown/missing choices are not inferred")
+        detail = (
+            "Node choices must cover exactly all current drafts; unknown/missing choices are not inferred. "
+            "Expected current Writer draft node IDs: " + json.dumps(sorted(current)) + ". "
+            "Unknown choice node IDs: " + json.dumps(sorted(set(selected) - set(current))) + ". "
+            "Missing choice node IDs: " + json.dumps(sorted(set(current) - set(selected))) + ". "
+        )
+        if not current:
+            detail += (
+                "No current Writer drafts exist. Omit keep_nodes, rewrite_nodes and drop_nodes, "
+                "or pass empty lists. Preserve all outline nodes in tree.nodes; "
+                "node-choice parameters select existing Writer drafts, not outline nodes."
+            )
+        raise ReportValidationError(detail)
     if current and (not isinstance(reason, str) or not reason.strip()):
         raise ReportValidationError("Explicit node choices require a nonempty decision_reason")
     present = {n["node_id"] for n in tree.get("nodes") or [] if n.get("kind") == "writable"}

@@ -74,6 +74,8 @@ an independent argument or the user's structure requires it. Identify which
 chapter develops each argument and develop it once. Section nodes can express
 the navigation hierarchy. Preserve all requirements, evidence and limitations.
 
+## Paragraph plan
+
 When `length.contract.paragraph_plan_required=true`, every writable node must
 include `constraints.paragraph_plan` and `constraints.scope_exclusions`.
 The plan is 3-6 ordered objects with `paragraph` (1,2,...), `purpose` (nonempty
@@ -84,11 +86,15 @@ judgements and one short case when useful; do not turn every fact or available
 framework into compulsory content. The host validates structure and arithmetic,
 not semantic adequacy. Revise both the selected content and the plan together.
 
+## Content revision
+
 For an overlong chapter, make explicit content choices in the normal revised
 tree: which arguments stay developed, which become brief mentions, which optional
 details are omitted, and which chapter owns repeated material. Adjust the actual
 arguments and constraints while retaining necessary evidence. Changing only the
 numeric budget and retaining the same workload is not a content-selection revision.
+
+## Budget patches
 
 For budget-only updates use `report_patch_outline_budget` with the exact accepted
 tree version/SHA from the packet. Each node update contains exactly `node_id`,
@@ -185,14 +191,7 @@ not enlarge the whole-report range or authorize extra content or resubmissions.
 
 When `length.contract.compact_outline=true`, the scoped compact role instructions
 replace the broad length-planning guidance above. Initial and revised Outlines
-normally aim for 6-8 chapters and 1-2 concise arguments each for the 10000/20000
-bands. Only when `length.contract.target_words=30000`, use the role prompt's
-long-report guidance instead: substantive writable nodes develop at least 4
-distinct useful arguments, aim for 5, and normally at most 6; introductions,
-brief methodological framing and conclusions may have fewer. Do not add
-headings, synonymous arguments or unsupported scope merely to meet counts.
-Explicit requirements and evidence limitations take precedence; keep all
-selected arguments within the assigned budget. These are scope
+normally aim for 6-8 chapters and 1-2 concise arguments each. These are scope
 suggestions, not hard validation limits. Explicit user requirements take
 precedence; reduce optional topics, cases and duplicate discussion substantially.
 Use normal evidence locators and requirement mappings. scope_exclusions is optional.
@@ -207,7 +206,7 @@ gate. Completion is counted locally. The original whole-report review and one
 content revision remain. Local counts are estimates, never actual Word results.
 
 
-### Reduce the tasks inside each judgement
+## Reduce the tasks inside each judgement
 
 Each judgement develops one central answer with essential support and an
 implication. A compressed list of statistics, policies and standards remains
@@ -227,7 +226,7 @@ standards. This is generation guidance, not a semantic guarantee or a new
 per-chapter retry mechanism.
 
 
-### Compact proposal serialization
+## Compact proposal serialization
 
 Use report_submit_outline rather than write_file. When current drafts exist,
 leave draft_dispositions empty and explicitly list all current node IDs in
@@ -242,7 +241,7 @@ Read a specific original when a finding needs it. Keep the native review criteri
 the reduced inline context does not relax coverage or evidence checks.
 
 
-### Positive Writer task cards
+## Positive Writer task cards
 
 When length.contract.writer_task_cards=true, the host derives a small task card
 from each native node's question, arguments, conclusion, required citations and
@@ -257,7 +256,7 @@ remove required content. Native coverage/evidence review and immutable generatio
 basis remain. This is guidance, not a guarantee of first-draft length or savings.
 
 
-### Requirement ownership and chapter depth
+## Requirement ownership and chapter depth
 
 Compact Outline assigns each distinct required answer/comparison a primary chapter
 using native requirement_ids. Broad requirements can span chapters with explicit,
@@ -271,6 +270,6 @@ The host task card carries these existing fields. No added schema, count gate,
 model stage or automatic length revision. Actual savings remain unverified.
 
 
-### Approximately 30000-word Writer guidance
+## Approximately 30000-word Writer guidance
 
 For this approximately 30000-word variant, develop every argument already selected in task_card.tasks with its essential reasoning, evidence and qualifications. Do not collapse distinct assigned arguments into a list of conclusions. Do not independently invent arguments to reach a count. Respect the assigned chapter budget and complete ending; no padding, truncation or length-only rewrite loop.

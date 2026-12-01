@@ -47,7 +47,10 @@ def normalize_contract(value: Any) -> dict[str, Any] | None:
         set(value)
         - set(_DEFAULTS)
         - set(_FIXED)
-        - {"enabled", "writer_target_percent", "paragraph_plan_required", "writer_submission_limit", "writer_submission_tolerance_percent", "compact_outline", "writer_task_cards", "length_auto_revision", "outline_budget_selection"}
+        - {
+            "enabled", "writer_target_percent", "paragraph_plan_required", "writer_submission_limit", "writer_submission_tolerance_percent",
+            "compact_outline", "writer_task_cards", "length_auto_revision", "outline_budget_selection", "outline_body_budget_range",
+        }
     )
     if unknown:
         raise ReportValidationError(f"unknown report_length fields: {sorted(unknown)}")
@@ -99,6 +102,20 @@ def normalize_contract(value: Any) -> dict[str, Any] | None:
         raise ReportValidationError("report_length requires min_words <= target_words <= max_words")
     if sum(result[k] for k in ("reference_reserve_words", "heading_reserve_words", "safety_margin_words")) >= result["target_words"]:
         raise ReportValidationError("report length reserves leave no positive body budget")
+    if "outline_body_budget_range" in result:
+        custom = result["outline_body_budget_range"]
+        if result.get("outline_budget_selection") is not True:
+            raise ReportValidationError("outline_body_budget_range requires outline_budget_selection=true")
+        if not isinstance(custom, Mapping) or set(custom) != {"min_words", "default_words", "max_words"}:
+            raise ReportValidationError("outline_body_budget_range requires min_words, default_words and max_words only")
+        for key, number in custom.items():
+            _integer(number, f"outline_body_budget_range.{key}")
+        if not custom["min_words"] <= custom["default_words"] <= custom["max_words"]:
+            raise ReportValidationError("outline_body_budget_range requires min_words <= default_words <= max_words")
+        body_ceiling = result["max_words"] - sum(result[k] for k in ("reference_reserve_words", "heading_reserve_words", "safety_margin_words"))
+        if custom["max_words"] > body_ceiling:
+            raise ReportValidationError("outline_body_budget_range exceeds available whole-report body budget")
+        result["outline_body_budget_range"] = dict(custom)
     return result
 
 
@@ -261,6 +278,11 @@ def budget_summary(tree: Mapping[str, Any], ledger: ReportLedger) -> dict[str, A
     }
     if contract.get("outline_budget_selection"):
         minimum, default, maximum, nodes_seen, arguments_seen = _OUTLINE_BODY_RANGES[contract["target_words"]]
+        custom = contract.get("outline_body_budget_range")
+        if custom is not None:
+            minimum, default, maximum = (custom[k] for k in ("min_words", "default_words", "max_words"))
+            if maximum > summary["body_max_words"]:
+                raise ReportValidationError("outline_body_budget_range exceeds body space after current references/headings")
         chosen = targets if not missing and minimum <= targets <= maximum else None
         summary.update(
             body_min_words=minimum,
@@ -277,6 +299,13 @@ def budget_summary(tree: Mapping[str, Any], ledger: ReportLedger) -> dict[str, A
                 "structure_counts_are_reference_only": True,
             },
         )
+        if custom is not None:
+            # The archived structure counts belong to the default calibration;
+            # an explicitly configured range does not inherit their provenance.
+            recommendation = summary["body_budget_recommendation"]
+            recommendation.pop("observed_writable_nodes")
+            recommendation.pop("observed_total_arguments")
+            recommendation["range_source"] = "explicit_contract"
     return summary
 
 

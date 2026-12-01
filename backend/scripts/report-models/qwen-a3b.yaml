@@ -1,0 +1,39 @@
+default_length_band: 10000
+length_bands:
+  10000:
+    safety_margin_words: 200
+    outline_body_budget_range:
+      min_words: 9000
+      default_words: 9200
+      max_words: 9500
+
+models:
+- name: qwen3-30b-a3b-local
+  display_name: Qwen3-30B-A3B (local 8076)
+  use: deerflow.models.qwen_a3b.qwen_adapter:QwenSPChatModel
+  report_continuation_context_limit: 131072
+  model: qwen3-30b-a3b
+  base_url: http://127.0.0.1:8076/v1
+  api_key: EMPTY
+  timeout: 1800.0
+  max_retries: 0
+  max_tokens: 8192
+  stream_usage: true
+  supports_thinking: true
+  supports_vision: false
+  when_thinking_enabled:
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+  when_thinking_disabled:
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+subagents:
+  agents:
+    sp-outline:
+      model: qwen3-30b-a3b-local
+    sp-researcher:
+      model: qwen3-30b-a3b-local
+  report_outline_evidence_action: true
+  report_outline_followup_actions: true

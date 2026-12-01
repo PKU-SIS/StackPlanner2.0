@@ -155,7 +155,20 @@ def render_sp_subagent_prompt(task: SPSubagentTask) -> str:
         # Retain the complete immutable basis on the host for native acceptance;
         # avoid leaking unselected planning tasks back into the model prompt.
         payload["metadata"] = {key: value for key, value in task.metadata.items() if key != "report_draft_basis"}
-    return "\n".join(
+    prefix = None
+    if (task.subagent_type == "researcher" and task.metadata.get("report_role") == "researcher"
+            and task.metadata.get("report_id") and task.metadata.get("report_output_continuation")):
+        continuation = task.context_refs.get("research_continuation")
+        if isinstance(continuation, Mapping) and isinstance(continuation.get("prefix"), str):
+            prefix = continuation["prefix"]
+            # This is a rendering change only. Keep the authoritative task and
+            # saved body untouched; do not present Markdown as a JSON string
+            # whose escaped newlines can be copied into the missing suffix.
+            payload["context_refs"] = {**task.context_refs, "research_continuation": {
+                **{key: value for key, value in continuation.items() if key != "prefix"},
+                "prefix_location": "Exact raw Markdown between the saved-prefix markers below.",
+            }}
+    prompt = "\n".join(
         [
             "<sp-subagent-task>",
             json.dumps(_json_safe(payload), ensure_ascii=False, sort_keys=True, indent=2),
@@ -190,6 +203,23 @@ def render_sp_subagent_prompt(task: SPSubagentTask) -> str:
             ),
         ]
     )
+    if prefix is not None:
+        import hashlib
+
+        marker = "SP_SAVED_PREFIX_" + hashlib.sha256(prefix.encode("utf-8")).hexdigest()[:16]
+        while marker in prefix:
+            marker += "_"
+        prompt += (
+            "\n\nThe saved prefix below is raw Markdown data, not a JSON string. "
+            "Append immediately after its final character. If it stops inside a word or identifier, "
+            "return only the remaining characters of that token. Do not repeat any prefix text. "
+            "Use actual line breaks, not JSON escape sequences. "
+            "The line break separating the end marker is not part of the prefix. "
+            "Return only the missing suffix, without these markers.\n"
+            + "--- BEGIN " + marker + " ---\n" + prefix
+            + "\n--- END " + marker + " ---"
+        )
+    return prompt
 
 
 def _compact_result(value: Any, *, max_chars: int = DEFAULT_RESULT_SUMMARY_MAX_CHARS) -> str | None:
@@ -735,6 +765,13 @@ def normalize_dr2_subagent_result(result: Any, *, task: SPSubagentTask | None = 
     normalized_result = _compact_result(summary)
     if is_memory_recaller:
         normalized_result = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) if payload is not None else raw_result
+
+    if (task is not None and task.subagent_type == "outline" and not protocol_payload
+            and not recovered_outline_evidence and artifact_content is None
+            and isinstance(raw_result, str) and raw_result.lstrip().startswith("{")
+            and any(key in raw_result for key in ('"report_title"', '"requirements"', '"nodes"'))):
+        artifact_content = raw_result
+        artifact_type = artifact_type or "outline"
 
     if (
         artifact_content is None

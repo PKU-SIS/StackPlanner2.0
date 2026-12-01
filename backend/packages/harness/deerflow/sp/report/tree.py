@@ -97,6 +97,19 @@ def validate_tree_with_diagnostics(payload: Mapping[str, Any], ledger: ReportLed
         return validate_tree(payload, ledger)
     except ReportValidationError as exc:
         errors = _diagnose_tree_contract(payload, ledger)
+        # Budget arithmetic is independent of evidence identity. Report it in
+        # the same rejection instead of discovering it after another full tree.
+        from deerflow.sp.report.length import validate_budgets
+
+        try:
+            validate_budgets(payload, ledger)
+        except ReportValidationError as budget_error:
+            if str(budget_error) != str(exc):
+                errors.append(str(budget_error))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            # Malformed containers are explained by structural diagnostics;
+            # this optional pass must not replace the authoritative rejection.
+            pass
         if errors:
             raise ReportValidationError(f"{exc}\nDiagnostic context:\n- " + "\n- ".join(errors)) from exc
         raise
@@ -210,6 +223,10 @@ def _diagnose_tree_contract(payload: Mapping[str, Any], ledger: ReportLedger) ->
                     material = ledger.material(material_id.strip())
                     if material is None:
                         errors.append(f"tree.nodes[{node_id}] references unknown material: {material_id.strip()}")
+                source_ids = item.get("source_ids")
+                canonical = (material or {}).get("source_id")
+                if isinstance(source_ids, list) and source_ids and canonical and canonical not in source_ids:
+                    errors.append(f"tree.nodes[{node_id}].evidence[{ev_index}].source_ids do not include {canonical}")
                 text(item.get("use"), f"tree.nodes[{node_id}].evidence[{ev_index}].use")
                 locator = item.get("locator")
                 if locator is not None and not isinstance(locator, Mapping):
