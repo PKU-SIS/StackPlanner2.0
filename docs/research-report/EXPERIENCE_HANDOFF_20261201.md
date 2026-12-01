@@ -52,3 +52,11 @@ GATEWAY_PORT=8201 FRONTEND_PORT=3201 NGINX_PORT=2127 ./scripts/serve.sh --dev --
 | 研究后调结构 | “补充至少两份新官方材料，重组退出迁移章节以区分资料判断和实施建议；其他章节保留。” | 新来源进入正文，Outline/Researcher 按需运行，非目标章节和同章保留段保持 |
 
 这些是待执行请求，**不是**已观察到的角色轨迹或质量结果。历史报告快照不在 Git 中；若使用已有成稿加速测试，需取得独立、经过原生绑定校验的只读基线，不能把 Markdown 复制进目录当成已导入版本。
+
+## 当日配置续查（02:21 UTC 后）
+
+用户随后在本目录更新了被 Git 忽略的 `config.yaml` 和 `.env`。`config.yaml` 声明模型、沙箱及工具，`$LLM_MODEL_BASIC` 等值由进程启动时从 `.env` 加载。原 Gateway 在 `.env` 创建前启动，页面请求 `/api/models` 返回 503，日志给出 `Environment variable LLM_MODEL_BASIC not found`；同一新会话已有两次 `/runs/stream` 返回 503，均未进入报告生成。
+
+核对变量名后，配置引用的 `LLM_MODEL_BASIC`、`LLM_BASE_URL`、`LLM_API_KEY2` 在本目录 `.env` 均有非空值；没有读取或记录密钥值。将 `.env` 权限收紧为 0600，仅重启本实例 Gateway（8201），`/api/models` 随后返回 200，列出 `deepseek-v4-flash`。使用仓库 `create_chat_model` 对无报告内容的短句“请只回复：连接成功”做一次实际模型连通测试，返回“连接成功”，输入 36、输出 23、总计 59 tokens。
+
+这份精简 `config.yaml` 起初仅有文件读写工具。报告研究在 `sp/report/hooks.py` 明确要求 `web_fetch`；已按 `config.example.yaml` 为本地配置补入默认 `web_search`（DuckDuckGo）和 `web_fetch`（Jina），`AppConfig.from_file` 验证两个工具可解析。该配置仍被 Git 忽略，网页检索与完整报告流程尚未实际调用。之前“模型配置为空”的段落只描述首次启动状态；当前模型短请求已通过。
