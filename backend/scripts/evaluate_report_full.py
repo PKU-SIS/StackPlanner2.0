@@ -39,10 +39,19 @@ def load_model_profile(config_path, profile, *, grammar_python=None):
         config["models"] = overlay["models"]
         current = config.get("subagents") or {}
         selected = overlay["subagents"]
+        valid_models = {"inherit", *(model["name"] for model in config["models"])}
+        agents = {}
+        for name, options in (current.get("agents") or {}).items():
+            options = dict(options)
+            if options.get("model") not in valid_models:
+                options.pop("model", None)
+            agents[name] = options
+        for name, options in selected["agents"].items():
+            agents[name] = {**agents.get(name, {}), **options}
         config["subagents"] = {
             **current,
             **selected,
-            "agents": {**(current.get("agents") or {}), **selected["agents"]},
+            "agents": agents,
         }
         if profile == "qwen-a3b" and grammar_python:
             config["models"][0]["tool_grammar_python"] = grammar_python
@@ -120,6 +129,8 @@ def worker(directory, not_before, timeout, *, profile="deepseek", config_source=
     load_dotenv(config_source.parent / ".env")
     runtime_temp = directory / "tmp"
     runtime_temp.mkdir(exist_ok=True)
+    if profile != "deepseek" and os.environ.get("QWEN_ADAPTER_TRACE_DIR"):
+        os.environ["QWEN_ADAPTER_TRACE_DIR"] = str(directory / "transport")
     os.environ.update(
         TMPDIR=str(runtime_temp),
         DEER_FLOW_PROJECT_ROOT=str(ROOT),
