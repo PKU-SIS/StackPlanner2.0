@@ -68,3 +68,31 @@ GATEWAY_PORT=8201 FRONTEND_PORT=3201 NGINX_PORT=2127 ./scripts/serve.sh --dev --
 - 再次打开同一 URL 后，页面可见完整中文答复，包括语言概念/基础、标准库和第三方库、应用、优势和局限、学习路线、词频示例代码；[刷新后截图](experience-20261201-python-final.png)。该截图的无头浏览器缺中文字形，画面中部分汉字呈方框；从 DOM 读取的正文为正常中文。页面保留用户原文和答复，没有刷新丢失。
 - 后端 `/runs` 记录 `assistant_id=stackplanner`，模型调用 2 次，输入 25,239、输出 3,591、合计 28,830 tokens（页面四舍五入显示 28.8K）；其中 `lead_agent_tokens=26,014`、`subagent_tokens=2,816`。事件流实际子角色仅 `memory_recaller`；未见 Outline、Researcher、Writer。页面未显示报告状态、继续报告控件或 Writer 进度；`/report-view` 返回 `report_view=null`，`/workspace-changes` 显示 `available=false`、新增/修改/删除均为 0。这符合普通问答不生成报告文件的预期。
 - 体验观察：对一条简短说明请求仍出现记忆检索步骤和约 28.8K tokens；这属于可记录的开销现象，单次试验不能据此判断回归。真实从零生成报告、连续改稿、下载的第一项核心流程仍待执行。
+
+## 从零生成、两次改稿、刷新与下载实测（08:39–09:04 UTC）
+
+本节更新上述“尚未执行”的阶段性状态。执行者为 Codex，经 Playwright 操作 **本实例的真实页面**；页面请求进入本地 Gateway，模型调用进入配置的 DeepSeek 官方 API。两次局部修改使用 `prompt-precision-20261125/REQUESTS.json` 的第 2、3 轮原文；首轮使用同文件第 1 轮原文。测试会话：`http://123.59.6.243:2127/workspace/chats/e3a4520f-ec82-4a92-9944-24ff8388fdda`。
+
+页面过程截图：[首轮提交](experience-20261201-fresh-report-start.png)、[第一次改稿提交](experience-20261201-edit1-start.png)、[第二次改稿提交](experience-20261201-edit2-start.png)。这些是各轮刚提交时的运行态，最终状态以下面的交付与刷新截图为准。
+
+首次首轮试次在另一新会话 `2cbef604-8e72-43ff-b9ce-3e3b59da6e09` 中于 08:39:30 UTC 启动，Researcher 的默认 DDGS 多站点搜索频繁超时，Jina 抓取也连续 ConnectTimeout；约 8 分 51 秒仍无可用来源，遂通过原生 cancel API 停止。该 run `4a25322e-1200-4e1e-b50e-931bd5af4c9a` 保留 `interrupted`，输入 137,090、输出 4,924、合计 142,014 tokens；角色为 Central、memory_recaller、Researcher。该次没有交付版本，不能拿它当成功首轮。修复仅在本实例被忽略的 `config.yaml`：将 DDGS 搜索后端限定为 `yandex`，网页抓取改为项目已有的 `direct_fetch`；单独工具检查得到 5 条搜索结果，并成功抓取公开网页。没有改公共执行器或默认首轮提示。新会话复测保留原题面。
+
+| 轮次 | run / 结果 | 实际耗时 | 输入 / 输出 / 总 tokens | 原生报告与页面 |
+| --- | --- | ---: | ---: | --- |
+| 从零生成 | `4f0e4f01-fc3d-4f4f-a004-7224b0411784` / `success` | 572.306 秒 | 2,025,386 / 112,012 / 2,137,398 | `r1/final/report-1.md`，`delivered`；Researcher×2、Outline×3、Writer×11，另有 memory_recaller |
+| 局部改稿一 | `a0d322ef-a400-4e19-8d65-170a598e0cea` / `success` | 30.591 秒 | 58,440 / 4,314 / 62,754 | `t0002` accepted，原生 `r2/final/report-2.md`；Central→Writer，无新检索 |
+| 局部改稿二 | `a7f13b50-c80b-4aa1-b734-5aa2f00eaf19` / `success` | 29.111 秒 | 47,425 / 4,407 / 51,832 | `t0003` accepted，原生 `r3/final/report-3.md`；Central→Writer，无新检索 |
+
+首轮实测页面先显示运行中，研究和 Outline 后显示 11 个 Writer 节点，最终 11/11 完成、报告状态 `delivered`；[首轮交付截图](experience-20261201-report1-delivered.png)。首轮终稿为 45,947 字节、18,897 Unicode 字符；这里的字符数不等同于严格中文“字数”验收。首次页面的文件变化区仍可看到不少 `outputs/sp/...` 明细，作为后续 UI 体验问题记录，不在本阶段按截图直接认定改稿范围。
+
+改稿一只在“退出迁移与验收”中插入【迁移演练建议】段；改稿二只在该段之后插入【交接复核建议】段。两个版本的按行统一 diff 各只有一个插入操作、没有删除或替换，范围外行完全一致；[实际 diff](experience-20261201-report-diffs.patch)。第二段含标记共 179 字符、标记后 171 字符，落在请求的约 120–180 字范围；两段各只出现一次，没有新增标题或列表。此处只验证本轮文字与范围保持，不把报告中的来源事实视作已独立核准。
+
+| 版本 | 最终文件 SHA-256 | 标记状态 |
+| --- | --- | --- |
+| `t0001` / r1 | `056722eaa4136aa7c3e755203f94b0b72e396d4ea98593d076a11316ecb9a92a` | 两个标记均无 |
+| `t0002` / r2 | `509b14b467c9c720104ba29cb652c02d7a590acf445ead2ef6a22fed37aa60d8` | 演练标记一次 |
+| `t0003` / r3 | `4133be62e72582413d30f54311f8b3f492effe70177b9cff8c78d76d690ff99b` | 两个标记各一次 |
+
+修改后重新打开会话并刷新，页面仍显示报告 `delivered`、`Current version 3`、`New version delivered`；[刷新截图](experience-20261201-report3-refresh.png)。页面只有一个 `report-3.md` 最终报告卡。点击这张卡上的 **Download**，浏览器下载文件名 `report-3.md`、大小 48,427 字节，下载 SHA 与 `r3/final/report-3.md` 完全一致。下载副本放在本目录被 Git 忽略的 `backend/.deer-flow/validation-download/report-3.md`。历史 r1/r2 终稿 SHA 在第三轮后仍与表中一致，版本索引 head 为 `t0003`。
+
+这条链路是一次搜索工具配置修复后重开新会话的复测，首遍失败已保留；它验证了当前任务的生成、两次局部修改、刷新、重开和下载，并不表示所有多轮场景或 UI 问题已通过。
