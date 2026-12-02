@@ -2,6 +2,11 @@
 
 # StackPlanner 2.0 (SP2.0)
 
+For a development instance opened through a public host, add that host to
+`frontend/next.config.js` `allowedDevOrigins` and restart the frontend. A
+blocked development resource can make the login page appear functional while
+its Sign In button never sends a request.
+
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](./backend/pyproject.toml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)](./Makefile)
 [![Runtime](https://img.shields.io/badge/runtime-DeerFlow%202.0-5B5BD6)](https://github.com/bytedance/deer-flow)

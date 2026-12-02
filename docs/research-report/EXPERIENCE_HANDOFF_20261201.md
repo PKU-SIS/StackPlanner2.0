@@ -96,3 +96,9 @@ GATEWAY_PORT=8201 FRONTEND_PORT=3201 NGINX_PORT=2127 ./scripts/serve.sh --dev --
 修改后重新打开会话并刷新，页面仍显示报告 `delivered`、`Current version 3`、`New version delivered`；[刷新截图](experience-20261201-report3-refresh.png)。页面只有一个 `report-3.md` 最终报告卡。点击这张卡上的 **Download**，浏览器下载文件名 `report-3.md`、大小 48,427 字节，下载 SHA 与 `r3/final/report-3.md` 完全一致。下载副本放在本目录被 Git 忽略的 `backend/.deer-flow/validation-download/report-3.md`。历史 r1/r2 终稿 SHA 在第三轮后仍与表中一致，版本索引 head 为 `t0003`。
 
 这条链路是一次搜索工具配置修复后重开新会话的复测，首遍失败已保留；它验证了当前任务的生成、两次局部修改、刷新、重开和下载，并不表示所有多轮场景或 UI 问题已通过。
+
+## 公网登录修复（2026-12-02）
+
+用户从 `http://123.59.6.243:2127/login` 无法登录时，服务和历史报告仍在。浏览器复现：同一管理员凭据在 `127.0.0.1:2127` 登录 API 返回 200，在公网地址点击 Sign In 只跳到 `/login?`，没有发送登录 API。公网页面的 React 没有挂载；Next.js 前端日志明确报 `Blocked cross-origin request to Next.js dev resource /_next/webpack-hmr from "123.59.6.243"`。`frontend/next.config.js` 的 `allowedDevOrigins` 只包含旧主机 `123.59.6.244`，没有当前主机。
+
+只在 `allowedDevOrigins` 增加 `123.59.6.243`；Next.js 检测配置变化后自行重启。使用无旧会话的浏览器从公网地址重新登录，`/api/v1/auth/login/local` 返回 200，进入工作区；随后打开并刷新原报告会话，仍显示 `delivered`、`Current version 3`，没有页面脚本错误。[修复后页面](experience-20261202-public-login-fixed.png)。`pnpm check` 通过。没有新建管理员、清空数据库或重跑报告。

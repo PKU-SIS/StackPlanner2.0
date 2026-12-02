@@ -107,6 +107,12 @@ Human input requests are a structured message protocol layered on normal chat hi
 
 ## Environment
 
+When the development server is opened through a public host, list that host in
+`next.config.js` `allowedDevOrigins`. Otherwise Next.js can block its dev
+resources, leaving the login form unhydrated even though `/login` returns 200.
+The local report experience instance uses `123.59.6.243` through Nginx on port
+2127; verify sign-in from that host after changing the list.
+
 Backend API URLs are optional; an nginx proxy is used by default:
 
 ```
