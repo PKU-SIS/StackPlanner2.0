@@ -614,6 +614,10 @@ def enrich(ctx, rule_id, data, parsed):
         data["pdf_timestamp_observations"] = observations
     if rule_id == "M12":
         data["pdf_named_destination_observations"] = [row for doc in ctx.documents("bid") for row in pdf_destinations(doc)]
+        unresolved = sum(row["physical_page"] is None for row in data["pdf_named_destination_observations"])
+        data["metrics"]["pdf_named_destinations_unresolved"] = unresolved
+        if unresolved:
+            ctx.warnings.append(f"{unresolved} PDF named navigation targets could not be resolved to physical pages; their original names remain available. This is a coverage gap, not zero anomalies.")
     if rule_id == "M09":
         data["shared_customer_observations"] = customer_matches(
             [
@@ -628,6 +632,11 @@ def enrich(ctx, rule_id, data, parsed):
                 for t in data.get("performance_observations", [])
             ]
         )
+    if rule_id == "M07":
+        from .subject_drift import audit
+
+        # Append only: preserve every existing finding, collection and evidence order.
+        data.update(audit(ctx))
     return data
 
 
@@ -638,16 +647,27 @@ def pdf_destinations(doc):
     if Path(doc["_path"]).suffix.lower() != ".pdf":
         return []
     reader = PdfReader(doc["_path"])
-    return [
-        {
+    rows = []
+    for name, destination in reader.named_destinations.items():
+        error = None
+        try:
+            page = reader.get_destination_page_number(destination)
+        except (ValueError, KeyError, TypeError) as exc:
+            page = None
+            error = {"type": type(exc).__name__, "message": str(exc)}
+        resolved = type(page) is int and page >= 0
+        row = {
             "document_id": doc["id"],
             "name": str(name),
-            "physical_page": (page + 1 if (page := reader.get_destination_page_number(destination)) >= 0 else None),
+            "physical_page": page + 1 if resolved else None,
+            "target_resolution": "resolved" if resolved else "unresolved",
             "meaning": "named_page_destination",
-            "note": "An internal navigation label and its actual target page, not a watermark author or proof of copying.",
+            "note": "An internal navigation label, not a watermark author or proof of copying. An unresolved target is a coverage gap, not an absent target or a zero-anomaly result.",
         }
-        for name, destination in reader.named_destinations.items()
-    ]
+        if error is not None:
+            row["resolution_error"] = error
+        rows.append(row)
+    return rows
 
 
 def _person_field_context(text, value):

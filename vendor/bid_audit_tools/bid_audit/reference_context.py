@@ -50,12 +50,18 @@ def reference_compatibility(query, reference):
         ("undertaking_form", "document_metadata"),
         ("qualification_declaration", "document_metadata"),
     ]:
-        if (left in a and right in b and left not in b) or (right in a and left in b and right not in b):
+        if (left in a and right in b and left not in b) or (
+            right in a and left in b and right not in b
+        ):
             conflicts.append([left, right])
     return {
         "query_purposes": sorted(a),
         "reference_purposes": sorted(b),
-        "status": "different_explicit_purpose" if conflicts else "same_purpose_observed" if a & b else "purpose_unverified",
+        "status": "different_explicit_purpose"
+        if conflicts
+        else "same_purpose_observed"
+        if a & b
+        else "purpose_unverified",
         "conflicting_purposes": conflicts,
         "same_clause_verified": False,
         "note": "语义用途分类只是参照定位提示，不证明条款对应关系或共同编辑；产品注册材料与企业生产经营资质不能相互替代。",
@@ -147,7 +153,9 @@ class ReferenceCatalog:
         candidates = set()
         for gram in grams:
             candidates.update(self.inverted.get(gram, ()))
-        ranked = sorted(candidates, key=lambda i: (-len(grams & self.rows[i]["grams"]), i))[:80]
+        ranked = sorted(
+            candidates, key=lambda i: (-len(grams & self.rows[i]["grams"]), i)
+        )[:80]
 
         def observation(row, ratio, kind, full):
             return {
@@ -189,7 +197,9 @@ class ReferenceCatalog:
                     continue
                 ratio = matcher.ratio()
                 if ratio >= 0.45:
-                    results.append(observation(row, ratio, "similar_source_only", False))
+                    results.append(
+                        observation(row, ratio, "similar_source_only", False)
+                    )
         results.sort(
             key=lambda r: (
                 not r["query_fully_explained_by_literal_template"],
@@ -214,7 +224,9 @@ class ReferenceCatalog:
 
 
 def material_context(blocks, source):
-    """Expose same-page headers and neighboring OCR blocks beside a fragment."""
+    """Expose literal context and the preceding actual contract/response header."""
+    from .quality_signals import material_lineage
+
     page_set = set(source.get("physical_pages") or [])
     if source.get("page") is not None:
         page_set.add(source["page"])
@@ -237,10 +249,21 @@ def material_context(blocks, source):
         query = source.get("text", "")
         where = text.find(query) if query else -1
         if original_length > 6000:
-            text = text[:2400] + "\n[来源上下文中段省略，完整原页可读取]\n" + (text[max(0, where - 1200) : where + len(query) + 1200] if where >= 0 else text[-2400:])
+            text = (
+                text[:2400]
+                + "\n[来源上下文中段省略，完整原页可读取]\n"
+                + (
+                    text[max(0, where - 1200) : where + len(query) + 1200]
+                    if where >= 0
+                    else text[-2400:]
+                )
+            )
         selected.append(
             {
-                **{k: block.get(k) for k in ("page", "physical_pages", "chunk_ids", "source_channel")},
+                **{
+                    k: block.get(k)
+                    for k in ("page", "physical_pages", "chunk_ids", "source_channel")
+                },
                 "text": text,
                 "original_length": original_length,
                 "context_truncated": original_length > 6000,
@@ -256,8 +279,11 @@ def material_context(blocks, source):
             markers.append(match[0])
     return {
         "source_context": selected,
+        "section_lineage": material_lineage(blocks, source),
         "scope_markers": markers,
-        "contract_or_performance_material_observed": bool(re.search(r"甲方|乙方|甲乙双方|政府采购合同|业绩合同", body)),
+        "contract_or_performance_material_observed": bool(
+            re.search(r"甲方|乙方|甲乙双方|政府采购合同|业绩合同", body)
+        ),
         "current_procurement_scope_verified": False,
         "automatically_excluded_from_cross_bid_review": False,
         "note": "先核项目、合同双方、日期及附件角色。历史业绩合同的采购方式不能直接与本次采购方式比较；但历史附件中跨主体共用的私有信息或异常编辑仍须核查，不能整体排除。",

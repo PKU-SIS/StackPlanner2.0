@@ -1,21 +1,433 @@
 <!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{审核主题}} · {{项目名称}}</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f2f5f7;color:#203040;font:16px/1.8 "Noto Sans CJK SC","Microsoft YaHei",sans-serif}main{max-width:1100px;margin:24px auto;padding:32px;background:white}h1{font-size:28px;line-height:1.4}h2{font-size:21px;color:#155e75}section{padding:16px 0;border-bottom:1px solid #dce5eb}.verdict{padding:16px;border-left:4px solid #b45309;background:#fff8e8}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #dce5eb;padding:10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#edf5f7}blockquote{margin:8px 0;padding:10px;background:#f7fafc;white-space:pre-wrap;overflow-wrap:anywhere}mark{background:#fff0a8}.source,footer{color:#536779;font-size:14px}@media(max-width:640px){main{margin:0;padding:16px}h1{font-size:24px}th,td{padding:7px}}@media print{body{background:white}main{margin:0;padding:0}section{break-inside:avoid}}
-</style>
-</head>
-<body><main>
-<header><h1>{{审核主题}}</h1><p class="source">{{项目名称及采购包}}</p></header>
-<section id="overview"><h2>审核意见</h2><p class="verdict">{{明确意见、最重要依据和判断边界，不预填结论}}</p></section>
-<section id="scope"><h2>检查范围</h2><p>{{规则要解决的业务问题、实际检查的企业与材料、重点核对范围}}</p></section>
-<section id="findings"><h2>发现与证据</h2><h3>{{一项独立发现，按实际需要增减}}</h3><p>{{事实和推断分开，解释相似性或差异的意义}}</p><div class="table-wrap"><table><thead><tr><th>{{对照企业一}}</th><th>{{对照企业二或招标要求}}</th></tr></thead><tbody><tr><td><blockquote>{{必要完整原句，以mark突出真实差异}}</blockquote><p class="source">{{自然文档名、物理页码或章节}}</p></td><td><blockquote>{{另一端完整原句}}</blockquote><p class="source">{{另一端自然来源及位置}}</p></td></tr></tbody></table></div></section>
-<section id="explanations"><h2>正常解释与排除</h2><p>{{公共模板等解释的实际核实依据、已能排除的部分与尚未证实的部分}}</p></section>
-<section id="limitations"><h2>局限与未核事项</h2><p>{{具体未读范围、数据或解析位置缺口、缺少的外部证据；未读不等于未解析}}</p><p>{{完整中文证据等级与判断边界}}</p></section>
-<section id="recommendations"><h2>后续建议</h2><ol><li>{{具体建议及它将解决的未决问题}}</li></ol></section>
-<section id="sources"><h2>证据定位</h2><p>{{实际用于结论的自然企业名、文档名、物理页码或章节及用途，不编造下载链接}}</p></section>
-<footer>本页为单项风险筛查意见，请结合证据、正常解释和覆盖局限阅读。</footer>
-</main></body></html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>单项风险核阅报告</title><style>
+:root {
+  color-scheme: light;
+  --ink: #292621;
+  --muted: #645d54;
+  --quiet: #746b61;
+  --paper: #fdfbf7;
+  --surface: #f3eee6;
+  --line: #e4dbce;
+  --accent: #96462f;
+  --accent-deep: #7d3726;
+  --accent-wash: #f4e6dc;
+  --mast: #2b2723;
+  --measure: 1510px;
+  --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-padding-top: 25px; }
+body {
+  margin: 0; color: var(--ink); background: var(--paper);
+  font: 15px/1.75 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent-deep); text-decoration-thickness: 1px; text-underline-offset: .24em; }
+a:hover { color: #5e2518; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+a, summary { transition: color .15s ease, background-color .15s ease; }
+p { margin: .8em 0; }
+h1, h2, h3, h4 { line-height: 1.42; margin: 0; }
+strong { font-weight: 700; }
+.mast { background: var(--mast); color: #fbf1e4; border-bottom: 3px solid #b1684f; }
+.hero-top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px 24px; max-width: var(--measure); margin: auto;
+  min-height: 59px; padding: 12px clamp(20px, 4vw, 62px);
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 11px;
+  font-size: 14px; font-weight: 700; letter-spacing: .12em;
+}
+.brand::before {
+  content: ""; width: 13px; height: 16px; border: 1px solid #dcaa93;
+  border-bottom-width: 4px; border-top-right-radius: 5px;
+}
+.hero-type { color: #e0d0c0; font-size: 12px; letter-spacing: .12em; }
+.layout {
+  display: grid; grid-template-columns: clamp(192px, 17vw, 248px) minmax(0, 1fr);
+  max-width: var(--measure); min-height: calc(100vh - 62px); margin: auto;
+}
+.rail {
+  min-width: 0; border-right: 1px solid var(--line);
+  background: #f8f4ed;
+}
+.rail-inner {
+  padding: 36px 20px 22px clamp(17px, 2.9vw, 45px);
+  position: sticky; top: 0;
+}
+.rail-label {
+  display: block; padding: 0 0 12px 12px; margin: 0 0 11px;
+  color: var(--quiet); font-size: 12px; font-weight: 700; letter-spacing: .13em;
+  border-bottom: 1px solid var(--line);
+}
+.report-nav { display: grid; gap: 2px; }
+.report-nav a {
+  position: relative; display: grid; grid-template-columns: 21px minmax(0, 1fr);
+  align-items: start; gap: 8px; width: 100%; padding: 10px 10px 10px 12px;
+  color: var(--muted); font-size: 13px; line-height: 1.45; text-decoration: none;
+  border-left: 2px solid transparent; border-radius: 0 3px 3px 0;
+}
+.report-nav a:hover { background: #eee7dd; color: var(--ink); }
+.report-nav a[aria-current="location"] {
+  color: var(--accent-deep); border-left-color: var(--accent);
+  background: var(--accent-wash); font-weight: 700;
+}
+.nav-index { color: var(--quiet); font: 11px/1.7 var(--mono); }
+.report-nav a[aria-current="location"] .nav-index { color: var(--accent); }
+main {
+  min-width: 0; padding: 32px clamp(22px, 4vw, 64px) 18px;
+  animation: arrive .28s ease-out both;
+}
+@keyframes arrive { from { opacity: .72; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.hero { border-bottom: 1px solid var(--line); padding: 0 0 21px; }
+.hero h1 {
+  font-size: clamp(33px, 3.5vw, 55px); font-weight: 750; line-height: 1.2;
+  letter-spacing: -.04em; text-wrap: balance;
+}
+.hero .project-name {
+  display: block; margin-bottom: 8px; color: var(--muted);
+  font-size: clamp(15px, 1.55vw, 22px); font-weight: 600; line-height: 1.5; letter-spacing: .025em;
+}
+.hero-context {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0;
+  margin: 15px 0 0; color: var(--muted); font-size: 12px; line-height: 1.65;
+}
+.hero-context .project {
+  display: inline; color: var(--ink); font-weight: 700; margin: 0;
+}
+.hero-meta { display: contents; }
+.hero-meta span {
+  display: inline-block; border-left: 1px solid var(--line);
+  padding-left: 13px; margin-left: 13px;
+}
+.hero-meta .procurement-code { color: var(--ink); font: 12px/1.65 var(--mono); }
+section { margin: 43px 0 0; min-width: 0; }
+#overview { margin-top: 23px; }
+.section-heading {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 0 0 11px; margin: 0 0 15px;
+  border-bottom: 1px solid var(--line);
+}
+.section-heading::before {
+  content: attr(data-order); color: var(--accent); font: 700 12px/1 var(--mono);
+}
+.section-heading h2 { font-size: clamp(20px, 2vw, 26px); font-weight: 750; letter-spacing: -.025em; }
+#overview .section-heading {
+  border-bottom: 0; padding-bottom: 0; margin-bottom: 13px;
+}
+#overview .section-heading h2 { font-size: 18px; }
+.project-conclusion {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px;
+  border-left: 4px solid var(--accent); padding: 16px 21px 17px;
+  margin: 0 0 24px; background: var(--accent-wash); color: var(--accent-deep);
+  font-size: clamp(21px, 2.05vw, 31px); letter-spacing: -.03em; line-height: 1.36;
+}
+.conclusion-label { font-size: 13px; font-weight: 700; letter-spacing: .025em; }
+.overview-grid { display: grid; grid-template-columns: 1.07fr 1fr; gap: clamp(17px, 2.8vw, 44px); }
+.overview-group { min-width: 0; }
+.overview-group > h3 {
+  color: var(--ink); padding: 0 0 9px;
+  font-size: 16px; font-weight: 750; border-bottom: 1px solid #bdad9c;
+}
+.finding-contents, .priority-actions { margin: 3px 0 0; list-style-type: decimal-leading-zero; padding-left: 28px; }
+.finding-contents > li, .priority-actions > li {
+  padding: 8px 0 8px 3px; border-bottom: 1px solid var(--line);
+  font-size: 13px; line-height: 1.68;
+}
+.finding-contents > li::marker, .priority-actions > li::marker {
+  font: 700 11px/1.5 var(--mono); color: var(--accent);
+}
+.finding-contents a { color: var(--ink); text-decoration-color: #cfad9d; font-weight: 650; }
+.finding-contents a:hover { color: var(--accent-deep); text-decoration-color: var(--accent-deep); }
+.priority-tag {
+  display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 2px;
+  white-space: nowrap; color: var(--accent-deep); background: var(--accent-wash);
+  font-size: 10px; font-weight: 700; vertical-align: 1px;
+}
+.priority-action p { margin: 0; }
+.priority-action .source-citation { margin-top: 3px; }
+.evidence-legend {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 15px;
+  border-bottom: 1px solid var(--line); margin: 0 0 18px; padding: 0 0 11px;
+  color: var(--muted); font-size: 12px;
+}
+.evidence-legend span { display: inline-flex; align-items: baseline; gap: 6px; }
+.evidence-legend span::before {
+  content: ""; width: 10px; height: 10px; border-radius: 2px;
+  background: #f8f1e6; border: 1px dashed #a07550;
+}
+.evidence-legend .legend-tender::before { background: #d6d3ce; border: 1px solid #c1bbb1; }
+.evidence-legend .legend-bidder::before { background: #c7dce3; border: 1px solid #aec7ce; }
+.evidence-legend .legend-focus::before { background: #f2c1b5; border: 1px solid #c98372; }
+.finding {
+  min-width: 0; padding: 0; margin: 22px 0 29px;
+  border-top: 1px solid #b8a792; border-bottom: 1px solid var(--line);
+}
+.finding-head {
+  display: flex; align-items: baseline; gap: 12px; padding: 13px 15px;
+  background: var(--surface);
+}
+.finding-number { color: var(--accent); font: 700 12px/1.4 var(--mono); }
+.finding-head h3 { color: var(--ink); font-size: 18px; font-weight: 750; }
+.finding-head p { color: var(--quiet); margin: 3px 0 0; font-size: 12px; }
+.finding-body { min-width: 0; padding: 4px 2px 0; }
+.source-entry, .source-block, .brief-card { min-width: 0; }
+.source-entry { padding: 11px 0 12px; }
+.source-entry + .source-entry { border-top: 1px dashed var(--line); }
+.source-block p { overflow-wrap: anywhere; }
+.source-entry .source-block > :first-child { margin-top: 0; }
+.source-entry .source-block > :last-child { margin-bottom: 0; }
+.source-block h4 { color: #413832; font-size: 15px; font-weight: 750; margin: 10px 0 7px; }
+.source-citation { margin: 5px 0 0; color: var(--quiet); font-size: 11.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.source-citation a { color: var(--accent-deep); }
+.source-citation a:hover { background-color: var(--accent-wash); }
+.source-note { border-bottom: 1px dashed #9a745a; color: #725439; }
+.source-note::before { content: "〔原记录说明〕"; font-size: 11px; }
+:target:not(section), .source-detail[open]:target > summary {
+  outline: 2px solid #bb7458; outline-offset: 3px;
+}
+section:target > .section-heading h2 { color: var(--accent-deep); }
+.brief-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 23px; row-gap: 15px; margin: 12px 0 19px;
+}
+section > h3, .brief-card h3 { font-size: 16px; }
+.brief-card { border-top: 1px solid var(--line); padding-top: 9px; }
+.brief-card h3 { color: var(--accent-deep); }
+.section-intro, #sources > p, #scope > p { color: var(--muted); }
+details { min-width: 0; margin: 0; border-block: 1px solid var(--line); }
+details + details { border-top: 0; }
+details > summary {
+  display: grid; grid-template-columns: 15px minmax(0, 1fr); gap: 9px; align-items: baseline;
+  cursor: pointer; padding: 10px 12px;
+  color: var(--accent-deep); background: var(--surface);
+  font-size: 13px; font-weight: 700; list-style: none; overflow-wrap: anywhere;
+}
+details > summary::before {
+  content: "+"; color: var(--accent); font: 700 16px/1 var(--mono); text-align: center;
+}
+details[open] > summary::before { content: "−"; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary:hover, details[open] > summary { background: var(--accent-wash); }
+.details-body, .source-detail > .source-entry { padding-inline: 12px; }
+.source-detail > p { margin-inline: 12px; color: var(--muted); font-size: 13px; }
+.table-wrap {
+  width: 100%; max-width: 100%; overflow-x: auto; margin: 12px 0 16px;
+  border: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #b8a792 #f4eee5;
+}
+table { width: 100%; min-width: calc(var(--comparison-columns, 3) * 114px); border-collapse: collapse; }
+th, td {
+  padding: 9px 11px; text-align: start; vertical-align: top;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere; line-height: 1.7;
+}
+th { font-size: 12px; color: #4a4036; background: #ede5d9; font-weight: 750; }
+td { font-size: 13px; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:nth-child(even) { background: #f9f5ef; }
+.price-table td { white-space: pre-wrap; }
+.comparison-table { min-width: calc(var(--comparison-columns, 3) * 198px); table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.comparison-table td { white-space: pre-line; }
+.comparison-table th:not(:last-child), .comparison-table td:not(:last-child) { border-right: 1px solid var(--line); }
+.comparison-table .tender { --head: #dedbd5; --cell: #f1efeb; }
+.comparison-table .bidder-one { --head: #dce9ed; --cell: #f0f6f7; }
+.comparison-table .bidder-two { --head: #e0eadd; --cell: #f2f7ef; }
+.comparison-table .bidder-three { --head: #e9e0ed; --cell: #f7f2f8; }
+.comparison-table .bidder-four { --head: #e9e6d3; --cell: #f8f6ec; }
+.comparison-table th { background: var(--head, #ede5d9); color: #332e28; }
+.comparison-table td { background: var(--cell, #fdfbf7); }
+.comparison-table.has-tender .tender { position: sticky; left: 0; z-index: 1; border-right: 1px solid #bab1a5; }
+mark { color: #774125; background: #f5e4bd; }
+mark.evidence-focus {
+  color: #812c1d; background: #f6dbd4;
+  border-bottom: 1px solid #ad5541; font-weight: 700; padding: 0 2px;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+mark.evidence-context { color: #344c6b; background: #e9eff7; }
+.report-footer {
+  color: var(--quiet); margin-top: 38px; padding: 13px 0;
+  border-top: 1px solid var(--line); font-size: 11px;
+}
+@media (max-width: 1080px) {
+  main { padding-inline: 25px; }
+  .rail-inner { padding-left: 14px; padding-right: 12px; }
+  .overview-grid { gap: 20px; }
+}
+@media (max-width: 850px) {
+  html { scroll-padding-top: 67px; }
+  .layout { display: block; }
+  .rail { position: sticky; top: 0; z-index: 10; border-right: 0; border-bottom: 1px solid var(--line); }
+  .rail-inner { position: static; padding: 0 14px; }
+  .rail-label { display: none; }
+  .report-nav {
+    display: flex; align-items: center; gap: 0; width: 100%; overflow-x: auto;
+    scrollbar-width: thin; scrollbar-color: #b8a792 #f4eee5;
+  }
+  .report-nav a {
+    flex: 0 0 auto; display: flex; align-items: baseline; gap: 5px;
+    width: auto; padding: 12px 10px 10px; white-space: nowrap; border: 0; border-bottom: 2px solid transparent;
+  }
+  .report-nav a[aria-current="location"] { border-bottom-color: var(--accent); }
+  main { padding-top: 23px; }
+  .hero-top { min-height: 53px; }
+}
+@media (max-width: 570px) {
+  main { padding-inline: 17px; }
+  .hero { padding-bottom: 16px; }
+  .hero h1 { font-size: clamp(25px, 7.6vw, 38px); letter-spacing: -.055em; }
+  .hero .project-name { font-size: 15px; margin-bottom: 8px; max-width: 24em; }
+  .hero-context { display: grid; grid-template-columns: 1fr; margin-top: 12px; }
+  .hero-meta span { border-left: 0; padding-left: 0; margin-left: 0; }
+  .overview-grid, .brief-grid { grid-template-columns: 1fr; }
+  .project-conclusion { padding: 12px 13px; margin-bottom: 17px; }
+  .finding-head { padding-inline: 9px; }
+  .finding-head h3 { font-size: 16px; }
+  .comparison-table { min-width: calc(var(--comparison-columns, 3) * 153px); }
+  .comparison-table th, .comparison-table td { padding-inline: 7px; }
+  section { margin-top: 34px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media print {
+  body { background: #fff; font-size: 10pt; print-color-adjust: exact; }
+  .mast { color: var(--ink); background: #f0e7dc; }
+  .hero-type { color: var(--muted); }
+  .layout { display: block; }
+  .rail { display: none; }
+  main { padding: 10pt 0 0; animation: none; }
+  .hero h1 { font-size: 25pt; }
+  section { margin-top: 18pt; }
+  .section-heading, .finding-head { break-after: avoid; }
+  .table-wrap { overflow: visible; }
+  table, .comparison-table { width: 100%; min-width: 0; table-layout: fixed; }
+  .comparison-table.has-tender .tender { position: static; }
+  th, td { padding: 4pt; font-size: 8pt; }
+  :target { outline: none !important; }
+}
+
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  z-index: 20;
+  padding: 8px 13px;
+  background: var(--paper);
+  transform: translateY(-150%);
+}
+.skip-link:focus { transform: translateY(0); }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media print {
+  .skip-link { display: none; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+}
+
+.tender mark{background:#ead8bd;color:#5f3d17}.bidder mark{background:#d5e6ef;color:#1d4b60}mark.risk{background:#ffd3c8;color:#8f261a}.comparison-table.no-tender th,.comparison-table.no-tender td{position:static!important}
+</style></head><body><a class="skip-link" href="#report-content">跳至正文</a><header class="mast"><div class="hero-top"><span class="brand">森智实验室</span><span class="hero-type">单项风险核阅报告</span></div></header><div class="layout"><aside class="rail"><div class="rail-inner"><span class="rail-label">报告目录</span><nav class="report-nav" aria-label="报告目录"><a href="#overview"><span class="nav-index" aria-hidden="true">01</span><span>项目核阅意见</span></a><a href="#findings"><span class="nav-index" aria-hidden="true">02</span><span>发现与证据</span></a><a href="#explanations"><span class="nav-index" aria-hidden="true">03</span><span>正常解释与排除</span></a><a href="#limitations"><span class="nav-index" aria-hidden="true">04</span><span>局限与待核事项</span></a><a href="#recommendations"><span class="nav-index" aria-hidden="true">05</span><span>后续建议</span></a><a href="#scope"><span class="nav-index" aria-hidden="true">06</span><span>核阅范围与结果</span></a><a href="#sources"><span class="nav-index" aria-hidden="true">07</span><span>证据与材料索引</span></a></nav></div></aside><main id="report-content" tabindex="-1"><header class="hero"><p class="project-name">{{当前项目真实名称}}</p><h1>{{本项检查自然名称}}</h1><div class="hero-context"><p class="project">{{真实采购包与轮次范围}}</p><div class="hero-meta"><span>{{必要的实际材料范围}}</span></div></div></header>
+<section id="overview"><div class="section-heading" data-order="01"><h2>项目核阅意见</h2></div><p class="project-conclusion"><span class="conclusion-label">核阅意见</span><strong>{{一句可独立理解的意见及确定程度}}</strong></p><div class="overview-grid"><div class="overview-group"><h3>主要发现</h3><ol class="finding-contents"><li><a href="#finding-01">{{已核实的实质发现；没有风险则写实际意见，不编造问题}}</a></li></ol></div><div class="overview-group"><h3>优先核查建议</h3><ol class="priority-actions"><li class="priority-action"><p>{{对应发现或局限的具体核查动作}}</p><p class="source-citation">依据 <a href="#E01">E01 · {{真实材料与定位}}</a></p></li></ol></div></div></section>
+<section id="findings"><div class="section-heading" data-order="02"><h2>发现与证据</h2></div><article class="finding" id="finding-01"><header class="finding-head"><span class="finding-number">F01</span><div><h3>{{发现的自然语言标题}}</h3><p>{{已核事实、解释与待核状态}}</p></div></header><div class="finding-body"><p>{{先写客观事实，再写判断、反证和当前确定程度}}</p>
+<!-- 下面两种对照组件按实际材料择一，删除另一种；依真实供应商数量增减列。 -->
+<div class="table-wrap"><table class="comparison-table has-tender"><thead><tr><th class="tender">招标文件</th><th class="bidder">{{投标人真实名称}}</th><th class="bidder">{{另一投标人真实名称}}</th></tr></thead><tbody><tr><td class="tender"><blockquote>{{可核对的招标原文，用<mark>不同颜色</mark>突出相应要求}}</blockquote><p class="source-citation"><a href="#E01">E01 · {{真实文件名与物理页码}}</a></p></td><td class="bidder"><blockquote>{{可核对的投标原文，<mark class="risk">重点异常</mark>保留原貌}}</blockquote><p class="source-citation"><a href="#E02">E02 · {{真实文件名与物理页码}}</a></p></td><td class="bidder"><blockquote>{{另一投标人的完整必要对照原文}}</blockquote><p class="source-citation">{{真实文件名与物理页码}}</p></td></tr></tbody></table></div>
+<div class="table-wrap"><table class="comparison-table no-tender"><thead><tr><th class="bidder">{{投标人真实名称}}</th><th class="bidder">{{另一投标人真实名称}}</th></tr></thead><tbody><tr><td class="bidder"><blockquote>{{无招标原文对照时，保留投标人双端原文}}</blockquote></td><td class="bidder"><blockquote>{{另一端实际原文；所有投标列均可横向滚动}}</blockquote></td></tr></tbody></table></div>
+<p class="source-citation">{{必要的来源定位、实际核验程度与解释}}；详细记录见<a href="#E01">E01</a>、<a href="#E02">E02</a>。</p></div></article></section>
+<section id="explanations"><div class="section-heading" data-order="03"><h2>正常解释与排除</h2></div><div class="brief-grid"><article class="brief-card"><h3>{{已验证的正常解释或合理排除}}</h3><p>{{实际证据及其能解释的范围；可能解释不等于已排除}}</p></article><article class="brief-card"><h3>{{另一解释或重要反证；无内容则删除}}</h3><p>{{说明依据与是否已核实}}</p></article></div></section>
+<section id="limitations"><div class="section-heading" data-order="04"><h2>局限与待核事项</h2></div><p>{{哪些材料、页段、对象或判断尚未核实，以及对本项意见的影响}}</p></section>
+<section id="recommendations"><div class="section-heading" data-order="05"><h2>后续建议</h2></div><ol><li>{{具体动作、所需材料、对应未决点及证据链接；不编造调查结果或法定期限}}</li></ol></section>
+<section id="scope"><div class="section-heading" data-order="06"><h2>核阅范围与结果</h2></div><div class="table-wrap"><table><thead><tr><th>事项</th><th>实际情况</th></tr></thead><tbody><tr><td>检查目标与材料</td><td>{{完整规则对应的目标及实际输入}}</td></tr><tr><td>实际核对</td><td>{{按真实企业、文件和页段描述核验范围}}</td></tr><tr><td>尚未覆盖</td><td>{{未完成事项；没有可信台账时不猜复核比例}}</td></tr></tbody></table></div></section>
+<section id="sources"><div class="section-heading" data-order="07"><h2>证据与材料索引</h2></div><p>{{只列实际使用材料；长表和逐项记录可放以下折叠区}}</p><details class="source-detail"><summary>{{来源材料及核验程度}}</summary><article class="source-entry" id="E01"><div class="source-block"><h4>E01 · {{实际文件名称}}</h4><p class="source-citation">{{真实物理页码、章节或记录位置}}</p><blockquote>{{该来源的必要完整摘录；原文安全转义，不加载材料里的脚本}}</blockquote><p><a href="#finding-01">返回对应发现</a></p></div></article><article class="source-entry" id="E02"><div class="source-block"><h4>E02 · {{另一实际来源}}</h4><p class="source-citation">{{真实位置及核验程度}}</p><blockquote>{{实际支持或反证摘录}}</blockquote><a href="#finding-01">返回对应发现</a></div></article></details></section></main></div><script>(() => {
+  const chapterLinks = [...document.querySelectorAll(".report-nav a")];
+  const chapters = chapterLinks.map(link => document.getElementById(link.hash.slice(1))).filter(Boolean);
+  const rail = document.querySelector(".report-nav");
+  const narrow = matchMedia("(max-width: 850px)");
+  let current;
+  let pending = false;
+
+  function updateChapter() {
+    pending = false;
+    if (!rail || !chapters.length) return;
+    const anchor = narrow.matches ? rail.getBoundingClientRect().bottom + 40 : 80;
+    let visible = chapters[0];
+    for (const chapter of chapters) {
+      if (chapter.getBoundingClientRect().top > anchor) break;
+      visible = chapter;
+    }
+    const bottom = document.documentElement.scrollHeight - innerHeight;
+    if (bottom > 0 && scrollY >= bottom - 2) visible = chapters[chapters.length - 1];
+    if (visible === current) return;
+    current = visible;
+    for (const link of chapterLinks) {
+      if (link.hash === "#" + current.id) {
+        link.setAttribute("aria-current", "location");
+        if (narrow.matches) {
+          const viewport = rail.getBoundingClientRect();
+          const box = link.getBoundingClientRect();
+          if (box.left < viewport.left) rail.scrollLeft -= viewport.left - box.left;
+          if (box.right > viewport.right) rail.scrollLeft += box.right - viewport.right;
+        }
+      } else {
+        link.removeAttribute("aria-current");
+      }
+    }
+  }
+
+  function scheduleChapterUpdate() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(updateChapter);
+  }
+
+  function revealFragment(hash) {
+    let id;
+    try { id = decodeURIComponent(hash.slice(1)); }
+    catch { return null; }
+    const target = document.getElementById(id);
+    for (let node = target; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+    return target;
+  }
+
+  function navigateToCurrentFragment() {
+    const target = revealFragment(location.hash);
+    if (target) {
+      requestAnimationFrame(() => {
+        target.scrollIntoView({ block: "start" });
+        scheduleChapterUpdate();
+      });
+    }
+  }
+
+  document.addEventListener("click", event => {
+    const link = event.target.closest("a[href^='#']");
+    if (!link || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    revealFragment(link.hash);
+  });
+  addEventListener("hashchange", navigateToCurrentFragment);
+  addEventListener("scroll", scheduleChapterUpdate, { passive: true });
+  addEventListener("resize", scheduleChapterUpdate);
+  document.addEventListener("toggle", scheduleChapterUpdate, true);
+
+  let printDetails;
+  addEventListener("beforeprint", () => {
+    if (printDetails) return;
+    printDetails = [...document.querySelectorAll("details:not([open])")];
+    for (const details of printDetails) details.open = true;
+  });
+  addEventListener("afterprint", () => {
+    for (const details of printDetails ?? []) details.open = false;
+    printDetails = undefined;
+  });
+
+  navigateToCurrentFragment();
+  scheduleChapterUpdate();
+})();</script></body></html>

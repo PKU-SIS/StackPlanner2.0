@@ -1,5 +1,6 @@
 """Deterministic navigation over complete current-run code facts; no risk inference."""
 
+import copy
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -87,6 +88,8 @@ def build_fact_index(packet):
                 "text_a",
                 "text_b",
                 "selected_reference_comparison",
+                "source_identity_contexts",
+                "source_identity_relation",
                 "shared_reference_edits",
                 "match_mode",
                 "differences",
@@ -164,7 +167,18 @@ def build_fact_index(packet):
             navigation["candidate_id"] = f"C{offset + 1:06d}"
             navigation["candidate_path"] = "/mnt/user-data/outputs/bid_audit/" + str(summary.get("run_id")) + "/m01_candidates/" + navigation["candidate_id"] + ".json"
         findings.append(navigation)
+    quality_panel = copy.deepcopy(summary.get("general_quality_review", {}))
+    semantic = quality_panel.get("common_sentence_semantic_review", {})
+    for group in semantic.get("groups", []):
+        group.pop("check", None)
+        group.pop("risk_verdict", None)
+        group["source_locations"] = [evidence[ref] for ref in group.pop("evidence_refs", []) if ref in evidence]
+    if semantic:
+        semantic["review_purpose"] = "逐组核读保留的双端完整原句是否存在共同错字、语病或术语偏移；不是仅检查替换。代码没有给出错误或风险结论。"
+    for observation in quality_panel.get("competitor_names", []):
+        observation["source_quotes"] = [evidence[ref] for ref in observation.get("evidence_refs", []) if ref in evidence]
     index = {
+        "general_quality_review": quality_panel,
         "schema": "audit_fact_index_v1",
         "rule_id": rid,
         "audit_run_id": summary.get("run_id"),
@@ -228,8 +242,44 @@ def build_fact_index(packet):
     return index
 
 
+def deferred_rule_navigation(navigation):
+    """Keep immutable collection entry points instead of arbitrary large previews."""
+    result = copy.deepcopy(navigation)
+    if not isinstance(result, dict):
+        return result
+    if result.get("candidate_index_path") or result.get("complete_code_result_path"):
+        if "candidate_previews" in result:
+            result["candidate_previews"] = []
+            result["preview_count"] = 0
+    for scope in result.get("supplementary_collections", {}).values():
+        if not isinstance(scope, dict) or not scope.get("full_collection_path"):
+            continue
+        for name in ("records", "source_observation_index"):
+            if name in scope:
+                scope[name] = []
+        scope.update(shown=0, source_observation_index_complete=False, preview_deferred_to_complete_file=True)
+        scope.pop("sentence_overview", None)
+    result["preview_delivery_note"] = "初始导航预览按完整路径延迟读取；核心共同正文和关键来源仍在general_quality_review。完整文件未改动，未展示的其他候选不能当成已复核或已排除。"
+    return result
+
+
+def deferred_legacy_source_navigation(navigation):
+    result = copy.deepcopy(navigation)
+    for name in ("shared_semantic_review_contexts", "common_reference_differences", "reference_source_observations", "material_scope_observations"):
+        scope = result.get(name)
+        if not isinstance(scope, dict) or not scope.get("full_collection_path"):
+            continue
+        for field in ("records", "source_observation_index"):
+            if field in scope:
+                scope[field] = []
+        scope.pop("sentence_overview", None)
+        scope.update(shown=0, source_observation_index_complete=False, preview_deferred_to_complete_file=True, canonical_core_view="general_quality_review", not_a_full_semantic_review=True)
+    return result
+
+
 def compact_facts(index):
     keys = [
+        "general_quality_review",
         "rule_id",
         "audit_run_id",
         "code_status",
@@ -256,6 +306,8 @@ def compact_facts(index):
                     "candidate_id",
                     "candidate_path",
                     "selected_reference_comparison",
+                    "source_identity_contexts",
+                    "source_identity_relation",
                     "category_hint",
                     "match_mode",
                     "non_template_shared_chars",
@@ -312,4 +364,25 @@ def compact_facts(index):
         ]
     if "source_quality_navigation" in index:
         result["source_quality_navigation"] = index["source_quality_navigation"]
+    if result.get("general_quality_review", {}).get("common_sentence_semantic_review"):
+        panel = copy.deepcopy(result["general_quality_review"])
+        semantic = panel["common_sentence_semantic_review"]
+        for group in semantic.get("groups", []):
+            by_document = {}
+            for source in group.get("source_locations", []):
+                key = (source.get("document_id"), source.get("bidder"))
+                location = by_document.setdefault(key, {"document_id": key[0], "bidder": key[1], "physical_pages": set(), "source_channels": set()})
+                location["physical_pages"].update(p for p in source.get("physical_pages", []) if type(p) is int)
+                if type(source.get("page")) is int:
+                    location["physical_pages"].add(source["page"])
+                if source.get("source_channel"):
+                    location["source_channels"].add(source["source_channel"])
+            group["source_locations"] = [{**value, "physical_pages": sorted(value["physical_pages"]), "source_channels": sorted(value["source_channels"])} for value in by_document.values()]
+        semantic["source_navigation_scope"] = "共同句双端全文不变；同文档重复定位仅合并为物理页和来源通道集合。页集合不是逐字精确定位；完整证据ID、chunk及其对应关系仍在facts-index和原始evidence集合，按需复核原件。没有新增风险判断。"
+        result["general_quality_review"] = panel
+        if panel.get("version") in {"general-quality-v2", "general-quality-v3"}:
+            if "result_navigation" in result:
+                result["result_navigation"] = deferred_rule_navigation(result["result_navigation"])
+            if "source_quality_navigation" in result:
+                result["source_quality_navigation"] = deferred_legacy_source_navigation(result["source_quality_navigation"])
     return result

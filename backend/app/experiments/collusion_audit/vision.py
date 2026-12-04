@@ -16,7 +16,12 @@ from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
 
-def render_original(adapter, document_id, page, image_name, *, region=None):
+def render_original(adapter, document_id, page, image_name, *, region=None, quote_hint=""):
+    if quote_hint:
+        if not getattr(adapter, "general_quality", False):
+            raise ValueError("quote_hint requires general_quality")
+        if region is not None or image_name or not isinstance(quote_hint, str) or len(quote_hint) > 160:
+            raise ValueError("quote_hint must be <=160 characters and used alone for a physical page")
     if region is not None:
         if not getattr(adapter, "general_quality", False):
             raise ValueError("region requires general_quality")
@@ -55,6 +60,32 @@ def render_original(adapter, document_id, page, image_name, *, region=None):
             pdf.close()
             raise ValueError("Physical page outside original PDF")
         pdf_page = pdf.get_page(page - 1)
+        if quote_hint:
+            metadata["quote_locator"] = {
+                "requested_text": quote_hint,
+                "status": "no_text_match_full_page",
+                "glyphs_independently_verified": False,
+                "note": "文字层命中仅用于定位，不证明可见字形；无命中不代表纸面不存在。独立核读返回原图，不用文字通道补全。",
+            }
+            text_page = pdf_page.get_textpage()
+            finder = text_page.search(quote_hint)
+            hit = finder.get_next()
+            second = finder.get_next() if hit else None
+            if hit and second is None:
+                position, length = hit
+                boxes = [text_page.get_charbox(i) for i in range(position, position + length)]
+                width, height = pdf_page.get_size()
+                top = max(0.0, (height - max(box[3] for box in boxes) - 36) / height)
+                bottom = min(1.0, (height - min(box[1] for box in boxes) + 36) / height)
+                if 0 <= top < bottom <= 1:
+                    region = [0.03, top, 0.97, bottom]
+                    left, top, right, bottom = region
+                    metadata["quote_locator"]["status"] = "unique_text_match"
+                    metadata["quote_locator"]["matched_character_count"] = length
+            elif second is not None:
+                metadata["quote_locator"]["status"] = "multiple_text_matches_full_page"
+            finder.close()
+            text_page.close()
         bitmap = pdf_page.render(scale=3.0 if region is not None else 1.5)
         image = bitmap.to_pil().convert("RGB").copy()
         bitmap.close()
@@ -88,14 +119,16 @@ def render_original(adapter, document_id, page, image_name, *, region=None):
 def build_view_tool(adapter):
     @tool(
         "view_image",
-        description="查看清洁项目原始PDF的物理页或M06证据中的嵌入图。参数为document_id、page；image_name留空查看整页，或填M06返回的image_name查看该图。仅限清单原件；无需image_path或宿主机路径。每次模型请求可保留最近12种不同图像，超过时需重新查看；不要声称核对未实际显示的图片。启用general_quality时可用region=[左,上,右,下]局部放大，坐标0到1、左上为原点；小字或印章遮挡下不可辨的字不要根据OCR猜写。",
+        description="查看清洁项目原始PDF的物理页或M06证据中的嵌入图。参数为document_id、page；image_name留空查看整页，或填M06返回的image_name查看该图。仅限清单原件；无需image_path或宿主机路径。每次模型请求可保留最近12种不同图像，超过时需重新查看；不要声称核对未实际显示的图片。启用general_quality时可用region=[左,上,右,下]局部放大，坐标0到1、左上为原点；小字或印章遮挡下不可辨的字不要根据OCR猜写。也可传quote_hint=短原文字符串（不超过160字）自动定位并放大原图整行上下文，不与region或image_name同时用；无匹配或多匹配退回整页，不证明纸面不存在或字形已核。",
     )
-    async def view_image(document_id: str, page: int, tool_call_id: Annotated[str, InjectedToolCallId], image_name: str = "", region: list[float] | None = None) -> Command:
+    async def view_image(document_id: str, page: int, tool_call_id: Annotated[str, InjectedToolCallId], image_name: str = "", region: list[float] | None = None, quote_hint: str = "") -> Command:
         started = time.monotonic()
-        arguments = {"document_id": document_id, "page": page, "image_name": image_name, **({"region": region} if region is not None else {})}
+        arguments = {"document_id": document_id, "page": page, "image_name": image_name, **({"region": region} if region is not None else {}), **({"quote_hint": quote_hint} if quote_hint else {})}
         adapter.trace.event("tool.started", tool="view_image", tool_call_id=tool_call_id, arguments=arguments)
         try:
-            metadata, encoded = await asyncio.to_thread(adapter.guarded, lambda: render_original(adapter, document_id, page, image_name, **({"region": region} if region is not None else {})))
+            metadata, encoded = await asyncio.to_thread(
+                adapter.guarded, lambda: render_original(adapter, document_id, page, image_name, **({"region": region} if region is not None else {}), **({"quote_hint": quote_hint} if quote_hint else {}))
+            )
             if adapter.quality_controls:
                 with adapter._cache_lock:
                     adapter.register_rendered_image(metadata)

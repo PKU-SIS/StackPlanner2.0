@@ -15,6 +15,13 @@ from PIL import Image
 from .runner import setup_env, write
 
 
+def require_reporter_stream(directory):
+    stats = [json.loads(path.read_text()) for path in (Path(directory) / "reporter-streams").rglob("*.status.json")]
+    completed = [row for row in stats if row.get("status") == "completed" and row.get("normal_chars", 0) > 0 and row.get("thinking_chars", 0) == 0 and row.get("finish_reason") in {"stop", "tool_calls", "function_call"}]
+    assert completed, "Reporter preflight requires actual completed stream artifacts, not only a valid HTML file"
+    return completed
+
+
 async def probe(directory, model="aliyun-qwen3.8-27b", extra_env=None, reporter_delivery=False):
     setup_env(directory, extra_env)
     from app.experiments.tender_audit.observability import AuditTrace
@@ -31,12 +38,14 @@ async def probe(directory, model="aliyun-qwen3.8-27b", extra_env=None, reporter_
         secret = str(cfg.models[0].model_extra.get("api_key", ""))
         trace = AuditTrace(directory, secrets=(secret,))
 
-        def client(thinking, tokens=8192, timeout=240):
-            if reporter_delivery and thinking:
+        def client(thinking, tokens=8192, timeout=240, as_reporter=True):
+            if reporter_delivery and thinking and as_reporter:
                 import httpx
 
                 local = cfg.model_copy(deep=True)
-                local.models[0] = local.models[0].model_copy(update={"use": "app.experiments.collusion_audit.reporter_stream:StreamingReporterModel", "normal_output_timeout": 300, "stream_chunk_timeout": 300})
+                local.models[0] = local.models[0].model_copy(
+                    update={"use": "app.experiments.collusion_audit.reporter_stream:StreamingReporterModel", "normal_output_timeout": 300, "stream_chunk_timeout": 300, "streaming": True, "stream_usage": True}
+                )
                 local = type(local).model_validate(local.model_dump())
                 return create_chat_model(name=model, thinking_enabled=False, app_config=local, attach_tracing=False, max_tokens=tokens, timeout=httpx.Timeout(connect=10, read=330, write=60, pool=30))
             return create_chat_model(name=model, thinking_enabled=thinking, app_config=cfg, attach_tracing=False, max_tokens=tokens, timeout=timeout)
@@ -91,6 +100,13 @@ async def probe(directory, model="aliyun-qwen3.8-27b", extra_env=None, reporter_
             parsed = json.loads(final.content)
             assert parsed["summary"] == "cloud_ok" and parsed["artifact_metadata"]["completion_status"] == "complete"
 
+            thinker = client(True, 2048, as_reporter=False).bind_tools([echo])
+            thought_first = await call("thinking_tool", thinker, messages)
+            assert len(thought_first.tool_calls) == 1 and thought_first.tool_calls[0]["name"] == echo.name
+            thought_call = thought_first.tool_calls[0]
+            thought_final = await call("thinking_stage", thinker, [*messages, thought_first, ToolMessage(content=await echo.ainvoke(thought_call["args"]), tool_call_id=thought_call["id"])])
+            assert json.loads(thought_final.content)["summary"] == "cloud_ok"
+
             def cloud_probe_write(content: str) -> str:
                 """Write the complete self-contained HTML probe into the private probe folder."""
                 if not content.lstrip().lower().startswith("<!doctype html>") or not content.rstrip().lower().endswith("</html>"):
@@ -117,6 +133,8 @@ async def probe(directory, model="aliyun-qwen3.8-27b", extra_env=None, reporter_
             )
             assert len(report.tool_calls) == 1 and report.tool_calls[0]["name"] == writer.name, "Reporter did not issue a structured write"
             await writer.ainvoke(report.tool_calls[0]["args"])
+            if reporter_delivery:
+                require_reporter_stream(directory)
             stream = io.BytesIO()
             Image.new("RGB", (64, 64), (255, 0, 0)).save(stream, format="PNG")
             vision = await call(

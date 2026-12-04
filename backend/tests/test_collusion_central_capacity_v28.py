@@ -53,3 +53,18 @@ def test_actual_native_factory_receives_the_resource_knobs(monkeypatch):
             return SimpleNamespace(**kwargs)
 
     assert guard._retry_request(Request()).model_settings["max_tokens"] == 8192
+
+
+@pytest.mark.parametrize("seconds,tokens,expected_seconds,expected_tokens", [(None, None, 480, 8192), (1200, None, 1200, 8192), (None, 4096, 480, 4096), (1200, 8192, 1200, 8192)])
+def test_efficiency_defaults_do_not_shadow_explicit_resources(seconds, tokens, expected_seconds, expected_tokens):
+    from app.experiments.collusion_audit.runner import central_efficiency_retry_options
+
+    assert central_efficiency_retry_options(seconds, tokens) == {"sp_central_retry_timeout_seconds": float(expected_seconds), "sp_central_retry_max_tokens": expected_tokens}
+
+
+@pytest.mark.parametrize("seconds,tokens", [(0, None), (None, 0), (True, None), (None, True), (float("inf"), 8192)])
+def test_efficiency_resource_overrides_are_still_validated(seconds, tokens):
+    from app.experiments.collusion_audit.runner import central_efficiency_retry_options
+
+    with pytest.raises(ValueError):
+        central_efficiency_retry_options(seconds, tokens)

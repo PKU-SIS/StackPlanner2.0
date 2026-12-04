@@ -79,6 +79,25 @@ def calculate_in_worker(rule_id, project, outputs, parse_cache, cache_root, know
     return result
 
 
+def calculation_write_roots():
+    """Default roots stay unchanged; only the host CLI can bind another workspace."""
+    roots = (ROOT, Path("/tmp"), Path(tempfile.gettempdir()).resolve())
+    extra = os.environ.get("COLLUSION_OPERATOR_WORKSPACE")
+    if extra:
+        workspace = Path(extra).resolve()
+        if not (workspace / "project_complete/manifest.json").is_file():
+            raise ValueError("Operator write root must be a prepared project workspace")
+        roots = (*roots, workspace)
+    return roots
+
+
+def validate_write_paths(request):
+    roots = calculation_write_roots()
+    for name in ("outputs", "parse_cache", "cache_root"):
+        if not any(Path(request[name]).resolve().is_relative_to(base) for base in roots):
+            raise ValueError("Calculation write path escaped the isolated work area")
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--request", type=Path, required=True)
@@ -89,10 +108,7 @@ def main():
     # Project and knowledge are explicitly host-configured read-only roots,
     # just as in the existing profile; Context validates source containment.
     # Writes remain confined to this copy or the test/temporary work area.
-    allowed_writes = (ROOT, Path("/tmp"), Path(tempfile.gettempdir()).resolve())
-    for name in ["outputs", "parse_cache", "cache_root"]:
-        if not any(Path(request[name]).resolve().is_relative_to(base) for base in allowed_writes):
-            raise ValueError("Calculation write path escaped the isolated work area")
+    validate_write_paths(request)
     if not args.request.resolve().is_relative_to(Path(request["outputs"]).resolve() / "calculation_jobs"):
         raise ValueError("Calculation request is outside its host-owned job directory")
     from bid_audit.core import Context

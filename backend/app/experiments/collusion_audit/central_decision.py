@@ -17,6 +17,13 @@ reason用简短文字交代本次依据和目的，task通常用2至4句，expec
 """
 
 
+LOCAL_COMPUTATION_GUIDANCE = """
+【本地计算阶段的简短交接】若当前仅委派执行现成代码计算，expected_output只要求真实运行ID、状态、少量核心计数、完整结果/证据入口及真正缺口；不要求把工具预览中的双端长引文再抄入阶段JSON。
+完整规则、候选、证据和来源已持久化，并会在后续受托上下文保留；不以逐集合复读字段结构、逐条转录候选或重复统计来证明计算完成。为具体审核矛盾所需的实际证据复核仍应进行。
+纯计算回复不承担整条规则的最终风险判断。需要取证、复核或报告时仍由Central自主决定角色、范围和步骤；不因简短交接省略独立实质发现或把未核事项冒充完成。
+"""
+
+
 def central_model_overrides():
     return {
         "reasoning_effort": "low",
@@ -67,6 +74,15 @@ class CentralDecisionMiddleware(AgentMiddleware):
             content = content if DECISION_GUIDANCE in content else content + "\n" + DECISION_GUIDANCE
         else:
             content = [*content, {"type": "text", "text": DECISION_GUIDANCE}]
+        if getattr(self.profile, "local_context_compat", False):
+            if isinstance(content, str):
+                content += "\n" + LOCAL_COMPUTATION_GUIDANCE
+            else:
+                content = [*content, {"type": "text", "text": LOCAL_COMPUTATION_GUIDANCE}]
+        if getattr(self.profile, "html_format_only", False):
+            from .fast_delivery import GUIDANCE
+
+            content = content + "\n" + GUIDANCE if isinstance(content, str) else [*content, {"type": "text", "text": GUIDANCE}]
         trace = getattr(self.profile, "trace", None)
         if trace:
             trace.event("collusion.central_projection", replaced_task_messages=replaced, original_task_chars=len(original), central_task_chars=len(compact), full_sources_unchanged=True)
@@ -79,21 +95,24 @@ class CentralDecisionMiddleware(AgentMiddleware):
         return await handler(self.project(request))
 
 
-def verify_central_settings(config):
+def verify_central_settings(config, *, thinking_enabled=True):
     """Inspect the real SDK payload locally; never makes a provider request."""
     from deerflow.models import create_chat_model
 
-    model = create_chat_model(name=config.models[0].name, thinking_enabled=True, app_config=config, attach_tracing=False, **central_model_overrides())
+    model = create_chat_model(name=config.models[0].name, thinking_enabled=thinking_enabled, app_config=config, attach_tracing=False, **central_model_overrides())
     payload = model._get_request_payload([HumanMessage("configuration validation only")])
-    assert payload["reasoning_effort"] == "low"
+    effort = payload.get("reasoning_effort")
+    assert effort == ("low" if config.models[0].supports_reasoning_effort else None)
     assert payload.get("max_completion_tokens", payload.get("max_tokens")) == 8192
-    assert payload["extra_body"] == {"enable_thinking": True}
+    branch = config.models[0].when_thinking_enabled if thinking_enabled else config.models[0].when_thinking_disabled
+    expected_thinking = branch.get("extra_body", {})
+    assert payload["extra_body"] == expected_thinking
     assert model.max_retries == model.root_async_client.max_retries == 0
     assert model.request_timeout.read == model.stream_chunk_timeout == 510
     return {
-        "reasoning_effort": payload["reasoning_effort"],
+        "reasoning_effort": effort,
         "max_completion_tokens": 8192,
-        "thinking": True,
+        "thinking": thinking_enabled,
         "sdk_retries": model.max_retries,
         "http_connect_seconds": model.request_timeout.connect,
         "http_read_seconds": model.request_timeout.read,

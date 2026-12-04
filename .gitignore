@@ -73,9 +73,13 @@ config.yaml.bak
 /collusion_audit/*
 !/collusion_audit/rules.json
 !/collusion_audit/requirements-extra.txt
-!/collusion_audit/shared/
-/collusion_audit/shared/*
-!/collusion_audit/shared/jiuzhoutong-mineru-v16.json
+!/collusion_audit/run_audit.py
+!/collusion_audit/setup.sh
+!/collusion_audit/README.md
 
 # Local historical tender experiment report
 /docs/TENDER_AUDIT_RESULTS.md
+
+# Local calculation-tool packaging artifacts
+/vendor/bid_audit_tools/build/
+/vendor/bid_audit_tools/*.egg-info/

@@ -11,7 +11,7 @@ from pathlib import Path
 from pypdf import PdfReader
 from docx import Document
 
-EXTRACT_VERSION = 'text-1.0.0'
+EXTRACT_VERSION = 'text-1.0.1-unicode-source'
 
 
 def digest(data):
@@ -36,6 +36,37 @@ def dump(path, value):
     temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
     os.replace(temp, path)
+
+
+def decode_pdf_code_units(page):
+    """Decode valid UTF-16 pairs and disclose unmappable original code units."""
+    text = page['text']
+    if not any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        return page
+    result, unpaired, pairs, i = [], [], 0, 0
+    while i < len(text):
+        value = ord(text[i])
+        if 0xD800 <= value <= 0xDBFF and i + 1 < len(text) and 0xDC00 <= ord(text[i + 1]) <= 0xDFFF:
+            result.append(chr(0x10000 + ((value - 0xD800) << 10) + ord(text[i + 1]) - 0xDC00))
+            pairs += 1
+            i += 2
+            continue
+        if 0xD800 <= value <= 0xDFFF:
+            unpaired.append({'offset': i, 'code_unit': f'U+{value:04X}'})
+            result.append('\ufffd')
+        else:
+            result.append(text[i])
+        i += 1
+    return {
+        **page,
+        'text': ''.join(result),
+        'text_unicode_notice': {
+            'paired_sequences_decoded': pairs,
+            'unpaired_code_units': unpaired,
+            'original_text_code_points': [ord(c) for c in text],
+            'note': 'Original parser code units retained; U+FFFD is an undecoded glyph placeholder, not an original typo. Check original image or independent OCR before interpretation.'
+        }
+    }
 
 
 def contained(path, root):
@@ -121,7 +152,7 @@ class Context:
                 reader = PdfReader(path)
                 if reader.is_encrypted:
                     raise ValueError('Encrypted PDF requires an explicitly decrypted source')
-                pages = [{'page': i, 'text': p.extract_text() or ''} for i, p in enumerate(reader.pages, 1)]
+                pages = [decode_pdf_code_units({'page': i, 'text': p.extract_text() or ''}) for i, p in enumerate(reader.pages, 1)]
             elif path.suffix.lower() == '.docx':
                 f = Document(path)
                 text = '\n'.join(p.text for p in f.paragraphs)
@@ -139,6 +170,9 @@ class Context:
                 raise ValueError(f'Invalid page selection: {doc["id"]}')
             pages = [p for p in pages if p['page'] in selected]
             self.warnings.append(f'{doc["id"]}: selected pages only; excluded pages were not audited')
+        undecoded = [p['page'] for p in pages if p.get('text_unicode_notice', {}).get('unpaired_code_units')]
+        if undecoded:
+            self.warnings.append(f"{doc['id']}: unpaired UTF-16 code units on physical pages {undecoded}; U+FFFD placeholders are undecoded source glyphs, not original typos; verify original image or independent OCR")
         def substantive_chars(p):
             lines=[x for x in p['text'].splitlines() if not re.match(r'^\s*(广东政府采购智慧云平台|第\s*\d+\s*页)',x)
                    and not re.fullmatch(r'[\s—\-\d]+',x)

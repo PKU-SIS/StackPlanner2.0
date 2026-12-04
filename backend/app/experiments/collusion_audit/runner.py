@@ -69,6 +69,11 @@ def central_retry_options(timeout_seconds=None, max_tokens=None):
     return {**({"sp_central_retry_timeout_seconds": float(timeout_seconds)} if timeout_seconds is not None else {}), **({"sp_central_retry_max_tokens": max_tokens} if max_tokens is not None else {})}
 
 
+def central_efficiency_retry_options(timeout_seconds=None, max_tokens=None):
+    """Explicit trusted resources override the optional efficiency defaults."""
+    return {**central_retry_options(480, 8192), **central_retry_options(timeout_seconds, max_tokens)}
+
+
 def progress_watchdog_limit(request_timeout=None, central_timeout=None):
     """Preserve600s by default; explicit longer requests get120s headroom."""
     limits = [600.0]
@@ -105,6 +110,10 @@ async def run_rule_task(
     resilient_delivery=False,
     central_efficiency=False,
     reporter_delivery=False,
+    literal_report_edits=False,
+    empty_memory_recall=False,
+    all_no_thinking=False,
+    html_format_only=False,
     central_retry_timeout=None,
     central_retry_max_tokens=None,
     report_format="markdown",
@@ -123,14 +132,18 @@ async def run_rule_task(
     from .profile import CollusionProfile
 
     started = time.monotonic()
+    if type(literal_report_edits) is not bool or (literal_report_edits and not (quality_controls and report_format == "html" and reporter_delivery)):
+        raise ValueError("Literal report edits require explicit HTML quality streamed delivery")
     progress_limit = max(progress_watchdog_limit(reporter_request_timeout, central_retry_timeout), progress_watchdog_limit(evidence_request_timeout, None))
     retry_options = central_retry_options(central_retry_timeout, central_retry_max_tokens)
     if retry_options and not quality_controls:
         raise ValueError("Central resource overrides require explicit quality controls")
-    if central_efficiency and (model != "aliyun-qwen3.8-27b" or not quality_controls or not rule_level_review or report_format != "html"):
-        raise ValueError("Central efficiency requires explicit Alibaba HTML quality rule review")
+    if central_efficiency and (model not in {"aliyun-qwen3.8-27b", "qwen3-8-27b"} or not quality_controls or not rule_level_review or report_format != "html"):
+        raise ValueError("Central efficiency requires explicitly supported Qwen HTML quality rule review")
     if central_efficiency:
-        retry_options = central_retry_options(480, 8192)
+        retry_options = central_efficiency_retry_options(central_retry_timeout, central_retry_max_tokens)
+    if html_format_only and not (quality_controls and rule_level_review and report_format == "html"):
+        raise ValueError("HTML format-only acceptance requires explicit HTML quality rule review")
     config = experiment_config(model, max_tokens=8192)
     config.models[0] = config.models[0].model_copy(update={"supports_vision": True})
     # No unbounded ordinary-tool output externalization: adapters already page
@@ -143,14 +156,16 @@ async def run_rule_task(
         exempt += ["ragflow_retrieve", "knowledge_read", "audit_review_units", "audit_record_reviews", "audit_add_review_units", "audit_review_status"]
     config.tool_output = config.tool_output.model_copy(update={"exempt_tools": list(dict.fromkeys([*config.tool_output.exempt_tools, *exempt]))})
     if reporter_delivery:
-        if model != "aliyun-qwen3.8-27b" or report_format != "html" or not quality_controls or not rule_level_review:
-            raise ValueError("Reporter streaming requires trusted Alibaba HTML quality review")
+        if model not in {"aliyun-qwen3.8-27b", "qwen3-8-27b"} or report_format != "html" or not quality_controls or not rule_level_review:
+            raise ValueError("Reporter streaming requires trusted Qwen HTML quality review")
         import httpx
 
         config.models.append(
             config.models[0].model_copy(
                 update={
                     "name": "aliyun-qwen-reporter-stream",
+                    "streaming": True,
+                    "stream_usage": True,
                     "use": "app.experiments.collusion_audit.reporter_stream:StreamingReporterModel",
                     "max_tokens": reporter_max_tokens or 32768,
                     "timeout": httpx.Timeout(connect=10, read=330, write=60, pool=30),
@@ -159,6 +174,10 @@ async def run_rule_task(
                 }
             )
         )
+    if all_no_thinking:
+        from .fast_delivery import disable_model_thinking
+
+        disable_model_thinking(config)
     config = AppConfig.model_validate(config.model_dump())
     thread_id, run_id = "collusion-" + uuid.uuid4().hex, uuid.uuid4().hex
     paths = get_paths()
@@ -168,7 +187,7 @@ async def run_rule_task(
 
     rag_secrets = ragflow_settings() if knowledge_root else {}
     secrets = tuple(str(v) for v in [config.models[0].model_extra.get("api_key", ""), rag_secrets.get("RAGFLOW_API_KEY", "")] if v)
-    trace = AuditTrace(directory, secrets=secrets)
+    trace = AuditTrace(directory, secrets=secrets, capture_visible_stream=True)
     profile = CollusionProfile(
         rule,
         Path(project or HOME / "project_complete"),
@@ -191,11 +210,17 @@ async def run_rule_task(
         reporter_delivery=reporter_delivery,
         report_format=report_format,
     )
+    profile.empty_memory_recall = empty_memory_recall
+    profile.all_no_thinking = all_no_thinking
+    profile.html_format_only = html_format_only
+    profile.literal_report_edits = literal_report_edits
+    profile.local_context_compat = model == "qwen3-8-27b"
+    profile.adapters.local_context_compat = profile.local_context_compat
     extensions = profile.extensions()
     if central_efficiency:
         from .central_decision import verify_central_settings
 
-        verified_central_settings = verify_central_settings(config)
+        verified_central_settings = verify_central_settings(config, thinking_enabled=not all_no_thinking)
     else:
         verified_central_settings = None
     action_budget = extensions.max_actions or 20
@@ -210,8 +235,8 @@ async def run_rule_task(
         "thread_id": thread_id,
         "run_id": run_id,
         "user_id": "default",
-        "thinking_enabled": True,
-        "sp_subagent_thinking_enabled": True,
+        "thinking_enabled": not all_no_thinking,
+        "sp_subagent_thinking_enabled": not all_no_thinking,
         "sp_central_timeout_seconds": 180.0,
         "sp_central_retry_timeout_seconds": 120.0,
         "debug_trace_enabled": True,
@@ -223,8 +248,8 @@ async def run_rule_task(
             "thread_id": thread_id,
             "user_id": "default",
             "model_name": config.models[0].name,
-            "thinking_enabled": True,
-            "sp_subagent_thinking_enabled": True,
+            "thinking_enabled": not all_no_thinking,
+            "sp_subagent_thinking_enabled": not all_no_thinking,
             "sp_central_timeout_seconds": 180.0,
             "sp_central_retry_timeout_seconds": 120.0,
         },
@@ -241,15 +266,17 @@ async def run_rule_task(
         trace.safe(
             {
                 "app_config": config.model_dump(),
-                "runtime_model_settings": runtime_model_settings(config, thinking=True),
+                "runtime_model_settings": runtime_model_settings(config, thinking=not all_no_thinking),
                 "case_timeout_seconds": case_timeout,
                 "no_progress_timeout_seconds": progress_limit,
                 "no_progress_timeout_basis": "max(600, explicit role/Central request timeout +120); defaults unchanged",
                 "native_scheduling": True,
+                "local_context_compat": profile.local_context_compat,
+                "literal_report_edits": literal_report_edits,
                 "verified_central_model_settings": verified_central_settings,
                 "central_owned_policy": {
                     "enabled": central_efficiency,
-                    "reasoning_effort": "low" if central_efficiency else None,
+                    "reasoning_effort": verified_central_settings.get("reasoning_effort") if verified_central_settings else None,
                     "http_read_seconds": 510 if central_efficiency else None,
                     "stream_gap_seconds": 510 if central_efficiency else None,
                     "generic_timeout_and_retry": "bypassed" if central_efficiency else "native",
@@ -264,7 +291,7 @@ async def run_rule_task(
                     "post_delegate_and_retry_timeout_seconds": retry_options.get("sp_central_retry_timeout_seconds", 120.0),
                     "retry_max_tokens": retry_options.get("sp_central_retry_max_tokens", 2048),
                     "main_max_tokens": 8192,
-                    "thinking_enabled": True,
+                    "thinking_enabled": not all_no_thinking,
                     "default_off": True,
                 },
                 "source_reference_compatibility": True,
@@ -277,7 +304,7 @@ async def run_rule_task(
                     "normal_output_idle_seconds": 300 if reporter_delivery else None,
                     "stream_chunk_timeout_seconds": 300 if reporter_delivery else None,
                     "model_request_deadline_seconds": reporter_request_timeout,
-                    "thinking_enabled": not reporter_delivery,
+                    "thinking_enabled": not (reporter_delivery or all_no_thinking),
                     "default_off": True,
                     "streamed_delivery": reporter_delivery,
                 },
@@ -287,10 +314,10 @@ async def run_rule_task(
                     "max_tokens": (evidence_max_tokens if evidence_max_tokens is not None else reporter_max_tokens) if evidence_role_capacity else None,
                     "http_timeout_seconds": (evidence_request_timeout if evidence_request_timeout is not None else reporter_request_timeout) if evidence_role_capacity else None,
                     "model_request_deadline_seconds": (evidence_request_timeout if evidence_request_timeout is not None else reporter_request_timeout) if evidence_role_capacity else None,
-                    "thinking_enabled": True,
+                    "thinking_enabled": not all_no_thinking,
                     "default_off": True,
                 },
-                "researcher_no_thinking": {"enabled": researcher_no_thinking, "thinking_enabled": False if researcher_no_thinking else True, "default_off": True},
+                "researcher_no_thinking": {"enabled": researcher_no_thinking, "thinking_enabled": not (researcher_no_thinking or all_no_thinking), "default_off": True},
                 "resilient_delivery": {"enabled": resilient_delivery, "evidence_tool_limit": 64 if resilient_delivery else 20, "allow_limited_report": extensions.allow_limited_report, "read_volume_withdrawal": not resilient_delivery},
                 "reference_validation": "explicit_catalog" if quality_controls else "legacy_literal",
                 "report_projection_run_bound": True,
@@ -300,6 +327,9 @@ async def run_rule_task(
                 "trusted_registered_tool_names": [tool.name for tool in (extensions.tools or ())] if getattr(extensions, "preserve_registered_tool_intent", False) else [],
                 "graph_recursion_limit": run_config["recursion_limit"],
                 "forced_next_agent": False,
+                "empty_memory_recall": empty_memory_recall,
+                "all_no_thinking": all_no_thinking,
+                "html_format_only": html_format_only,
                 "memory_updates": False,
                 "long_term_memory_injection": False,
                 "knowledge_root": str(knowledge_root) if knowledge_root else None,
@@ -366,7 +396,12 @@ async def run_rule_task(
     if report_format == "html":
         from .html_report import validate_html_report
 
-        valid = bool(not error and selected and report and run_ids and not validate_html_report(report, expected_grade=str(rule.get("证据等级") or ""), rule_id=rule["合并规则ID"], metadata=selected.get("metadata") or {}))
+        if html_format_only:
+            from .fast_delivery import html_format_errors
+
+            valid = bool(not error and selected and report and run_ids and not html_format_errors(report))
+        else:
+            valid = bool(not error and selected and report and run_ids and not validate_html_report(report, expected_grade=str(rule.get("证据等级") or ""), rule_id=rule["合并规则ID"], metadata=selected.get("metadata") or {}))
     if profile.adapters.ledger is not None:
         valid = valid and profile.adapters.ledger.status()["complete"]
     tool_errors = [record for record in trace.tool_records if record.get("status") != "completed"]
@@ -444,6 +479,10 @@ def worker(args):
                 resilient_delivery=getattr(args, "resilient_delivery", False),
                 central_efficiency=getattr(args, "central_efficiency", False),
                 reporter_delivery=getattr(args, "reporter_delivery", False),
+                literal_report_edits=getattr(args, "literal_report_edits", False),
+                empty_memory_recall=getattr(args, "empty_memory_recall", False),
+                all_no_thinking=getattr(args, "all_no_thinking", False),
+                html_format_only=getattr(args, "html_format_only", False),
                 report_format=getattr(args, "report_format", "markdown"),
                 project=args.project,
                 central_retry_timeout=getattr(args, "central_retry_timeout", None),
@@ -513,6 +552,11 @@ def batch(args):
             command.append("--evidence-role-capacity")
         if getattr(args, "reporter_delivery", False):
             command.append("--reporter-delivery")
+        for option in ["empty_memory_recall", "all_no_thinking", "html_format_only"]:
+            if getattr(args, option, False):
+                command.append("--" + option.replace("_", "-"))
+        if getattr(args, "literal_report_edits", False):
+            command.append("--literal-report-edits")
         if getattr(args, "central_efficiency", False):
             command.append("--central-efficiency")
         if getattr(args, "resilient_delivery", False):
@@ -578,6 +622,10 @@ def main():
     parser.add_argument("--researcher-no-thinking", action="store_true", help="Trusted opt-in: disable thinking only for Researcher")
     parser.add_argument("--evidence-max-tokens", type=int, default=None, help="Independent Coder/Researcher completion cap")
     parser.add_argument("--evidence-request-timeout", type=float, default=None, help="Independent Coder/Researcher request timeout")
+    parser.add_argument("--empty-memory-recall", action="store_true", help="Trusted isolated run: return empty long-term recall without an LLM call")
+    parser.add_argument("--all-no-thinking", action="store_true", help="Disable thinking for Central and all specialist/auxiliary models")
+    parser.add_argument("--html-format-only", action="store_true", help="Accept real complete parseable HTML; omit extra content and metadata checks")
+    parser.add_argument("--literal-report-edits", action="store_true", help="Optional exact agent-selected edits create new HTML versions without regenerating unchanged content")
     parser.add_argument("--reporter-delivery", action="store_true", help="Opt-in streamed Reporter output, no thinking, lossless references and bounded delivery")
     parser.add_argument("--central-efficiency", action="store_true", help="Trusted opt-in Central-owned recovery, low cloud effort and concise role inputs")
     parser.add_argument("--resilient-delivery", action="store_true", help="Trusted opt-in complete reads and Central limited-report choice")

@@ -42,7 +42,7 @@ def parse_grid(grid, state=None):
         n = [norm(c) for c in cells]
         q = next((i for i, c in enumerate(n) if any(w in c for w in HEADER_REQ)), None)
         a = next((i for i, c in enumerate(n) if any(w in c for w in HEADER_RESP)), None)
-        if q is not None and a is not None:
+        if q is not None and a is not None and q != a and len(n[q]) <= 80 and len(n[a]) <= 80:
             header = (
                 q,
                 a,
@@ -63,7 +63,14 @@ def parse_grid(grid, state=None):
         di = next((i for i, c in enumerate(n) if c in DEV), None)
         qi = ai = None
         confidence = "header"
-        if di is not None:
+        if header is not None:
+            hq, ha, hd, width = header
+            if len(cells) == width and max(hq, ha) < len(cells) and len(n[hq]) >= 5 and len(n[ha]) >= 2:
+                qi, ai = hq, ha
+                di = hd if hd is not None and hd < len(cells) else None
+        # A response such as 满足 is also a deviation keyword. A real, same-width
+        # column header is stronger evidence than the first keyword in the row.
+        if qi is None and di is not None:
             ai = di - 1
             while ai >= 0 and (is_model(cells[ai]) or n[ai] in {"/", "-", "——"}):
                 ai -= 1
@@ -85,7 +92,7 @@ def parse_grid(grid, state=None):
         if HEADING.fullmatch(req):
             section = section_key(req)
             continue
-        if not resp or any(x in norm(req) for x in HEADER_REQ):
+        if not resp or norm(req) in HEADER_REQ:
             continue
         item = next((c for c in n[: max(0, qi)] if re.fullmatch(r"\d+(?:\.\d+)*", c)), "")
         starts = bool(re.match(r"^[★▲△]*\s*\d+[)）.、]", req))
@@ -489,6 +496,65 @@ def align_rows(rows):
     return index, ambiguous
 
 
+def review_alignment_pairs(rows):
+    """Expose near requirements for original-table review, never assert identity.
+
+    Both raw endpoints and source evidence survive. Text similarity can surface
+    prefix/line-break/continuation differences, but does not establish the same
+    requirement, a public-source exclusion, or a shared deviation.
+    """
+    result = []
+    for (ia, a), (ib, b) in combinations(enumerate(rows), 2):
+        if a["document_id"] == b["document_id"] or a.get("bidder", a["document_id"]) == b.get("bidder", b["document_id"]):
+            continue
+        if (a["round"], a["lot"], a.get("table_family", "technical")) != (b["round"], b["lot"], b.get("table_family", "technical")):
+            continue
+        sa, sb = section_key(a.get("section", "")), section_key(b.get("section", ""))
+        if sa and sb and sa != sb:
+            continue
+        raw_a, raw_b = key(a["requirement"]), key(b["requirement"])
+        if raw_a == raw_b:
+            continue  # Existing strict alignment and ambiguity collections apply.
+        # Normalize the extraction's literal newline marker only for navigation.
+        # Original requirement/response strings below are never rewritten.
+        qa, qb = raw_a.replace("\\n", ""), raw_b.replace("\\n", "")
+        if min(len(qa), len(qb)) < 12:
+            continue
+        matcher = SequenceMatcher(None, qa, qb, autojunk=False)
+        score = matcher.ratio()
+        common = max((block.size for block in matcher.get_matching_blocks()), default=0)
+        if score < 0.78 or common < 12:
+            continue
+        result.append(
+            {
+                "kind": "requirement_alignment_for_original_review",
+                "document_a": a["document_id"],
+                "document_b": b["document_id"],
+                "round": a["round"],
+                "lot": a["lot"],
+                "table_family": a.get("table_family", "technical"),
+                "sections": [a.get("section", ""), b.get("section", "")],
+                "response_inventory_offsets": [ia, ib],
+                "item_numbers": [a.get("item_no", ""), b.get("item_no", "")],
+                "requirement_a": a["requirement"],
+                "requirement_b": b["requirement"],
+                "response_a": a["response"],
+                "response_b": b["response"],
+                "declared_deviations": [a.get("declared_deviation", ""), b.get("declared_deviation", "")],
+                "requirement_text_similarity": score,
+                "longest_shared_requirement_chars": common,
+                "alignment_confirmed": False,
+                "risk_verdict": None,
+                "evidence": a.get("evidence", []) + b.get("evidence", []),
+                "review_note": (
+                    "Near requirement text may differ in field labels, extraction or actual obligations. Verify both original columns and current tender before pairing. "
+                    "Row number, similarity and matching deviation labels are not proof. All raw texts and source variants are retained; these are observations, not independent risks."
+                ),
+            }
+        )
+    return result
+
+
 UNIT = {
     "mm": ("length", Decimal(1)),
     "cm": ("length", Decimal(10)),
@@ -622,6 +688,7 @@ def template_requirement_proof(ctx, requirement, rnd, lot):
 def m03(ctx):
     rows = response_rows(ctx)
     index, ambiguous = align_rows(rows)
+    alignment_review = review_alignment_pairs(rows)
     findings = []
     excluded = 0
     copies = []
@@ -683,10 +750,12 @@ def m03(ctx):
             "own_requirement_copy_pairs_observed": len(copies),
             "unverified_requirement_copy_pairs": len(copies) - excluded,
             "ambiguous_rows": len(ambiguous),
+            "unconfirmed_alignment_review_pairs": len(alignment_review),
             "extraction_by_document": ctx._response_coverage_v20,
         },
         findings,
         status="partial" if rows else "insufficient_data",
+        alignment_review_pairs=alignment_review,
         response_inventory=rows,
         requirement_copy_pairs=copies,
         ambiguous_rows=ambiguous,
@@ -721,6 +790,7 @@ def same_direction_pairs(rows):
 def m04(ctx):
     rows = response_rows(ctx)
     index, ambiguous = align_rows(rows)
+    alignment_review = review_alignment_pairs(rows)
     findings = []
     review = []
     compared = 0
@@ -782,12 +852,14 @@ def m04(ctx):
             "shared_numeric_groups": compared,
             "rows_requiring_semantic_review": len(review),
             "ambiguous_rows": len(ambiguous),
+            "unconfirmed_alignment_review_pairs": len(alignment_review),
             "extraction_by_document": ctx._response_coverage_v20,
         },
         findings,
         status="partial" if rows else "insufficient_data",
         same_direction_review_pairs=same_direction_pairs(rows),
         review_rows=review,
+        alignment_review_pairs=alignment_review,
         response_inventory=rows,
         ambiguous_rows=ambiguous,
         unresolved_rows=getattr(ctx, "_unresolved_response_rows_v20", []),

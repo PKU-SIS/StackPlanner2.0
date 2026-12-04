@@ -4,6 +4,7 @@ import re
 from collections import Counter
 
 from .core import norm
+from .quotation_continuation import amount_arithmetic, extend_numbered_quotation
 from .structured_text import blocks, evidence, html_tables
 
 _PRICE_LABEL = re.compile(r"预算(?:金额|总价)?|采购预算|(?:最高(?:投标|响应|报价)?|采购|单价|单套|分项|项目|总价)?限价|(?:报价|价格|单价|总价)[^。；\n]{0,12}不(?:得)?(?:超过|高于)")
@@ -71,6 +72,7 @@ def price_context(ctx, data):
     counts = Counter()
     for doc in ctx.documents("bid", "tender"):
         seen_budget, seen_tables, seen_context = set(), set(), set()
+        active_quote = None
         for block in blocks(ctx, doc):
             if doc["role"] == "tender":
                 for item in price_constraints(block["text"]):
@@ -99,7 +101,11 @@ def price_context(ctx, data):
             for table in html_tables(block["raw"], warnings=getattr(ctx, "warnings", None)):
                 grid = table["rows"]
                 header_end = configuration_header(grid)
+                pages = list(block.get("physical_pages") or [])
                 if header_end is None:
+                    if extend_numbered_quotation(active_quote, grid, pages):
+                        active_quote["evidence"].append(evidence(ctx, doc, block, block["text"], extraction="quotation_continuation"))
+                        active_quote.setdefault("continuation_sources", []).append({"physical_pages": pages, "text": block["text"], "chunk_ids": block["chunk_ids"]})
                     continue
                 key = (str(block["chunk_ids"]), str(grid))
                 if key in seen_tables:
@@ -115,6 +121,7 @@ def price_context(ctx, data):
                         "bidder": doc.get("bidder", ""),
                         "source_scope": scope,
                         "table_kind": kind,
+                        "source_pages": pages,
                         "source_context": block["text"][:1000],
                         "source_context_truncated": len(block["text"]) > 1000,
                         "header": grid[header_end],
@@ -133,6 +140,7 @@ def price_context(ctx, data):
                         ],
                     }
                 )
+                active_quote = configs[-1] if kind == "quotation_items" else None
                 counts[doc["id"] + ":" + scope] += 1
             if re.search(r"配置清单|设备配置|配置如下|第一套|第二套", block["text"]):
                 key = (str(block["chunk_ids"]), norm(block["text"]))
@@ -156,6 +164,11 @@ def price_context(ctx, data):
                             ],
                         }
                     )
+    for row in configs:
+        if row["table_kind"] == "quotation_items":
+            calculation = amount_arithmetic(row)
+            if calculation is not None:
+                row["amount_arithmetic"] = calculation
     data["configuration_observations"] = configs
     data["budget_observations"] = budgets
     data["configuration_contexts"] = contexts

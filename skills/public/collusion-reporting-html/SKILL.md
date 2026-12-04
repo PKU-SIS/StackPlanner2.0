@@ -28,6 +28,14 @@ Before drafting:
 
 ## Report Design
 
+For collusion HTML tasks, use the current `reader_report_context.layout_template`:
+deep header, warm paper, sticky left chapter navigation, two-column first-screen
+findings/actions, horizontal evidence comparisons, and folded source records.
+Reuse the supplied inline navigation/print script unchanged; no external code.
+Report-local F01/E01 anchors are reader references, not internal evidence IDs.
+Only actual run evidence may fill template slots; template examples are not facts.
+
+
 Choose the smallest structure that fully serves the request. A substantial
 analytical report normally contains:
 

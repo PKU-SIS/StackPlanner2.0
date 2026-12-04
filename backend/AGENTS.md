@@ -1351,3 +1351,158 @@ distinguishes original-page observation from correlated text extraction order;
 brand claims require actual bid identity rather than shared technical prose.
 No native scheduling, model budget, JSON handling, originals or prior reports change.
 Regression: backend/tests/test_collusion_response_reference_v41.py.
+
+Collusion quote parsing accepts legacy procurement-ID labels and wrapped IDs, and missing price-form labels only alongside explicit CNY/yuan headers and the existing paired-total/line-arithmetic checks. Explicit non-total/unknown forms and conflicting identities remain errors; quote-table cache is v7. Regression: `tests/test_collusion_legacy_quotes.py`. This compatibility does not change native scheduling, risk thresholds, JSON handling, or existing result artifacts.
+
+Collusion HTML presentation uses the approved v3 seven-section reader-report template and matching
+READER_GUIDANCE. The optional issue-summary card, source-colored horizontal comparisons, explanation
+matrix, limitations, recommendations and source tables are presentation components only. Tables use
+has-tender to pin only the actual tender column; no-tender leaves every bidder column scrollable.
+Native scheduling, rule tools, model budgets and validation remain unchanged. Preview sample facts
+are never installed.
+
+### M07 local self-reference drift (2026-11-25)
+
+The opt-in general-quality M07 enrichment appends `subject_drift_findings` and
+`subject_drift_observations` without rewriting prior collections. It compares
+consecutive numbered prose across source pages and MinerU chunks for local A-B-A
+self-reference changes, accompanying terminal punctuation, and same-scope
+cross-bid alignment. Same-entity wording is not a changed legal subject or a
+collusion verdict; corresponding local public-source context must be checked.
+Rule inputs come from the runner `--rules` catalog (default `collusion_audit/rules.json`),
+with the actual rule and task saved in each attempt `input.json`. Independent
+addendum runs do not replace earlier reports or supply their conclusions.
+
+### Lossless shared prose in quality-mode audits (2026-11-25)
+
+M01's opt-in source-quality path preserves every pre-collapse accepted pair in
+`shared_passage_members`, including source quotes and pages. Representative
+candidates link to `member_offsets`; large-result navigation materializes all
+members. M01/M07 expose deduplicated, paired original sentence contexts in
+`shared_semantic_review_contexts`, with explicit bounded overview navigation.
+These are semantic review inputs, not computed error or collusion verdicts; no
+project-specific typo dictionary is used. Legacy comparison defaults are unchanged.
+
+### Uploaded review design and image reuse (2026-11-25)
+
+Collusion reports use the sanitized uploaded review layout with fixed chapter
+navigation, two-column overview, folded evidence, and one approved local
+interaction script. The validator accepts that script modulo formatting and
+keeps unrelated/external scripts invalid; it does not repair model output.
+M06 reuses decoded fingerprints only for the same page-independent PDF image
+object within one file; all page occurrences remain, with identical comparisons.
+
+
+Collusion response-table review boundaries
+
+启用围串标 general_quality 时，真实表头优先于偏离关键词推断列位置；M03/M04另返回保留原文和两端来源的 alignment_review_pairs，供原表核对，不将近似要求自动视为同一要求或风险。严格配对为零不能替代对这些候选的审查。KnowledgeStore.context 在此模式下交接补充表格OCR失败提示，主MinerU快照不做修补；原PDF仍供独立核验。
+
+适配层另外以 response_column_cautions 提示可能混入响应口吻或非标准序号的抽取记录，保留原单元格和索引供原件核对；不删除记录，也不将提示作为原文错误或风险判定。
+
+HTML输出协议只改最终报告文件名，不改知识库分页Markdown、SKILL.md或中间证据文件的真实路径。
+
+Local vLLM compatibility: qwen3-8-27b may opt into the same HTML/Central request ownership as cloud Qwen, with its actual chat_template_kwargs thinking dialect. The local run enables equal-field tool references only when complete facts are in the same request, without a character-based early tool cutoff. Native context management and actual output budgets remain in charge; a large receipt alone must not cancel a declared follow-up tool. All raw evidence persists, defaults for other models stay unchanged, and native Central chooses continuation. No JSON output repair is added.
+
+Local-only source transport additionally factors identical long strings inside a tool receipt. Every literal remains once in that same model request; exact expansion is regression-tested, records and provenance remain distinct, and no model output is repaired.
+
+Local vLLM continuous source windows use at most180,000 UTF-8 bytes with exact character cursors; candidate counts are not capped, remaining/oversized sources stay explicit and complete. This is local-only transfer sizing for the262144-token physical context.
+
+The isolated local run can select NativeToolVllmChatModel with explicit streaming instead of the legacy non-stream tool fallback. Native structured tool deltas and reasoning are preserved, without JSON repair. Reporter probes require actual completed stream records. Local input transport omits only recoverable navigation indexes and full-page enumeration metadata, while retaining literal evidence, counts, missing-page notices and source-file pointers; equal whole fields reference their existing complete packet values. Pure calculation handoffs carry receipts and paths rather than repeated long excerpts.
+
+Local Central control requests bound source-quality navigation to real counts, at most two unabridged examples and complete source paths; full source views remain unchanged for scoped analysts. Coverage/missing-page warnings stay, and Central remains responsible for every role and continuation choice. This opt-in control projection never judges risk or repairs output JSON.
+
+Local collusion HTML context compatibility may use `template_assets` explicit asset macros. Only local, quality-controlled HTML writes expand the two exact approved static assets. Never infer missing markup, rewrite report prose, repair JSON, or change native role/step selection. Asset-free writes and default/cloud configurations remain unchanged; persist original model arguments and full generated artifacts.
+
+Local-context memory recall omits audit-role domain/quality/knowledge instructions, reader-report hints and the live code-fact middleware. Preserve the native task/query, rule, project manifest, pinned task memory and actual memory tools. All other roles and default configurations retain prior context; do not seed recall with historical audit opinions.
+
+Local scoped `LosslessFactsNoteMiddleware` must run after Reporter frame compaction. It may reference only exact literal values in the actual current task frame, actual tool JSON or earlier values in the same note. Require lossless expansion equality; keep differences and source identity, skip malformed inputs/marker collisions, and leave default/cloud contexts unchanged. Never infer or repair model output or silently cap unique evidence.
+
+Opt-in local single-system compatibility belongs after the postwrite projection: merge the native ModelRequest.system_message and actual SystemMessage objects from request.messages, preserve all text/block order, and leave document/user/tool roles unchanged. Cloud/default requests remain unchanged. Exercise a full write→postwrite native-JSON roundtrip against local vLLM; testing only the initial streamed write misses this contract.
+
+
+Central 资源参数优先级：围串标独立运行器启用 `--central-efficiency` 时仍默认480秒/8192 tokens；显式 `--central-retry-timeout` 和 `--central-retry-max-tokens` 各自覆盖相应默认值，不能被效率模式静默重置。原生 Central 一次受控重试、首轮时限、SDK重试和角色选择保持不变。本地慢速模型可单独延长后续决策的总等待时间；HTTP/SSE无分片等待保护仍独立生效。回归：`test_collusion_central_capacity_v28.py`。
+
+
+本地围串标 Reporter 读回已生成HTML时，默认关闭的局部输入兼容项可把逐字匹配当前批准模板的完整CSS/脚本替换为既有显式静态资源引用。仅处理本次输出目录HTML的实际 `read_file` 工具JSON文本，保留文件路径、页/偏移元数据、全部业务正文、表格与引文；要求展开后与原文完全相同。原件、知识库、部分读取、自定义样式、畸形工具JSON和其他角色均不改；磁盘报告和原始工具日志保留。写文件时沿用既有静态资源展开机制，不修复HTML标签、内容或阶段JSON。回归：`test_collusion_report_read_assets.py`。
+
+
+默认关闭的 `--literal-report-edits` 仅在显式HTML质量与流式交付模式启用：Reporter可自主选择 `revise_html(source_path,path,replacements)` 对本次输出旧HTML执行逐字替换并创建新版本，原文件不覆盖。每项替换由模型给出old_text/new_text/expected_count；不匹配或越界就失败且不写文件，不自动猜补、不改变未选正文，不修复HTML标签或阶段JSON。空替换列表可复制当前合法报告到新契约路径。只允许当前outputs的HTML；其他角色无该工具。显式CSS/脚本标记沿用批准静态资源展开。成功返回真实创建路径与SHA，由既有预算收尾、PostWrite输入投影和原生Artifact/HTML验收继续处理；不自动判通过，Central仍自主决定是否修订及角色。回归：`test_collusion_literal_report_edits.py`。
+
+
+本机围串标输入兼容模式在Coder/Researcher/Perception中也可复用已经用于Reporter的同请求委派JSON去重：只对实际当前action_id的任务帧使用 `$sp_same_request` 指向本JSON内已完整出现的相同值，要求展开后与原数据严格相等，完整规则、不同证据正文和来源身份不删减。原始消息保持不变；既有引用标记、损坏JSON及其他action直接跳过，不推测恢复。再基于实际压缩后的任务帧计算事实注释引用，避免悬空。默认关闭，仅本机实验兼容配置启用；不增工具读取限制、不修改原生调度或模型输出，不做JSON修复。回归：`test_collusion_scoped_frame_compaction.py`。
+
+
+本机围串标输入兼容模式还可无损投影通过 read_file/audit_read_complete/audit_read_result 直接读回的本次计算JSONL：仅接受绑定本次运行输出路径且带 verified_current_calculation_source 回执的数据，将可严格往返的JSON行显示为结构化记录，并以既有 `$sp_input_ref` 复用同一请求前面已完整出现的相同字段。保留不同引文、每端身份、全部字符、空白及截断尾行，文件SHA/偏移/续读位置不变；无法严格还原的行保留原文字面，不推测修补。工具实际返回、磁盘文件和原始日志不改；不增加读取限制，不强制角色或步骤，不修复模型输出JSON。默认关闭，仅本机实验的显式兼容模式启用。回归：`test_collusion_source_jsonl_projection.py`。
+
+
+本机围串标取证角色的可选压力精简只在既有无损处理后文本仍超过40万字符时启用：从原始请求重新投影，仅省略有真实持久化入口的较早计算快照内shared_semantic_review_contexts/common_reference_differences大型示例、索引及句子总览。保留集合真实总数、完整文件路径、规则、最新任务、已有阶段事实/反证、公共模板与历史合同来源记录、覆盖警告，以及所有本轮真实工具正文与图片；省略字段明确标注不代表零命中/未解析/已核验或排除。原始消息、文件、日志不改，可按需再读。默认关闭，局限于显式本机兼容模式的Coder/Researcher/Perception，不应用于Central/Reporter/记忆角色，不修复模型输出JSON、不指定下一角色。不明标记、无备份入口或未能减小请求时回退原输入。回归：test_collusion_priority_snapshots.py。
+
+
+围串标HTML写后收尾输入投影新增默认关闭的required_metadata_fields提示接口：只在模型生成前列明原生阶段artifact_metadata必须返回的字段及其含义，不填值、不推断判读完成、不修复输出。M06显式请求visual_reviewed_candidates、ocr_reviewed_candidates、candidate_page_count，保留此前真实来源上下文，要求以已完成语义判读与输入回执核对填写；仍由原有验收检查，无任何自动通过。报告正文和原文件不改，其他规则默认行为不变。回归：test_collusion_postwrite_metadata_requirements.py。
+
+
+计算JSONL原文字面投影额外启用有序映射身份检查：同内容但字段顺序不同的dict不能整块互相引用，只复用仍能保持原顺序的子值；展开后使用保序序列化再比较。解决dict相等忽略顺序导致JSONL原文字节排列变化的问题，证据值未改变，模型输出不修复。一般事实注释默认的语义引用行为不变。回归：test_collusion_source_jsonl_projection.py::test_jsonl_preserves_mapping_order_when_prior_equal_dict_uses_other_order。
+
+
+围串标独立运行器新增三个默认关闭选项：`--empty-memory-recall` 通过可信执行结果钩子直接返回空长期召回（保留原生动作和事件，无模型调用）；`--all-no-thinking` 在Central、子角色及辅助模型两种参数分支均禁用思考；`--html-format-only` 只验收当前真实HTML文件的完整性与可解析性，略过额外语义、技术标识、证据等级和覆盖metadata门。规则、原文、工具、原生角色/阶段选择、阶段JSON协议和日志仍保留；不补写/修复模型JSON或HTML。`SPReportReferenceContract.format_only` 与 `SPExecutionExtensions.subagent_result_override` 均为默认关闭的可信Python接口，外部动作不能启用。仅本轮围串标配置显式启用。回归：`test_collusion_fast_delivery.py`。
+
+仅HTML格式交付模式还关闭Reporter额外结构化阶段回复门：原生DR2适配器继续依据真实成功write_file/revise_html回执识别实际产物；不改写、补齐或伪造模型JSON。HTML不存在或格式不合格仍拒绝，取证角色仍要求完整阶段协议。用于避免已合格HTML因随后返回空JSON而再次委派。回归：test_collusion_fast_delivery.py。
+
+格式交付合同下，有真实成功文件写入回执时，后续缺少阶段文本不再被判为“无响应”；沿用原生文件产物恢复，模型原始空回复保持不变。无写入回执、错误文件、默认模式及取证角色仍维持原有检查。
+
+仅HTML格式模式在任务准备阶段将Reporter专属revise_html从其他角色的两份工具选择表示中移除，保留其余选择与未知工具的原生拒绝；该写入工具不再误列为只读执行能力，Reporter仍可自主使用。角色、步骤、原生权限执行与模型原始输出均不改变。回归：test_format_mode_role_allowlist_keeps_html_editing_reporter_only。
+
+上述仅HTML格式模式的角色写入工具投影同时将write_file从非Coder/Reporter的工具选择中移除；其余工具、委派角色与阶段保持原选择，未知工具仍由原生校验拒绝。
+
+通用围串标质量v2：代码事实general_quality_review保留合同封面溯源、原句语义复核、项目内竞争者简称语境及Decimal报价表。仅在显式general_quality开启时，报价报告增加确定性总价差/明确预算比例反馈；不自动修改HTML或JSON，不增加评审模型，不规定Central角色与步骤。新源码指纹使计算缓存失效，原件与MinerU快照不重建。测试：test_collusion_general_quality_v2.py、test_collusion_numeric_integrity_v2.py。
+
+合同溯源忽略目录点线页码行，并支持标题与甲乙方正文分块的合同封面。纯共同句提取缓存仅由实际提取算法和输入指纹决定；合同/名称/价格增强每次按完整工具源码指纹重算，不复用旧增强结论。
+
+Collusion general-quality model facts preserve complete shared sentences while combining repeated same-document source navigation into physical-page/channel sets. The immutable fact index and evidence collection retain exact evidence/chunk mappings; this projection does not mark semantic review as complete.
+
+General-quality-v2 retains canonical shared sentences and source identity in model facts while deferring large redundant navigation previews to their persisted full-collection paths. Counts, deferred scope and incomplete review are explicit; original fact indexes and collections remain complete. Native role decisions and final JSON parsing are unchanged.
+
+Collusion runs opt in to visible streaming snapshots under each attempt/model-streams. Visible text and native tool argument deltas are accumulated, redacted and atomically saved; interrupted calls keep partial snapshots without invented usage or JSON repair. Other AuditTrace callers default to capture disabled. Rule guidance distinguishes current delegation scope from the overall audit without prescribing roles or steps.
+
+M01 navigation supports mixed paired passages and single-document observations. Participant IDs derive from real candidate/evidence fields; nullable legacy entries are resolved in memory without rewriting the persisted index, and single-source observations are excluded from two-document-pair counts and pair filters. No business verdict or model JSON is repaired.
+
+Collusion local-context compatibility projects audit_calculation_runs to identity/path metadata only when an exact canonical fact index exists. CurrentCodeFactsMiddleware still injects the complete canonical source view; unknown/mismatched runs retain their original body. This prevents duplicate task-frame facts from exhausting local model context without changing Central scheduling.
+
+Collusion general-quality-v3 keeps endpoint section_lineage on reference source cards and relabels unverified contract-clause comparisons without discarding their literal evidence. Public vocabulary/corpus hypotheses are bounded by distinct observed form in model transport; complete collections persist. Source resource bytes enter calculation fingerprints. The opt-in view_image quote_hint locates original PDF text boxes and crops a full-width contextual strip; missing/ambiguous text returns the full page and never verifies visible glyphs. Existing region validation is strict and no JSON coercion/repair is added.
+
+The actual general_quality profile branch must retain SCOPED_WORK_GUIDANCE, GENERAL_QUALITY_V2 and PRIORITY_QUALITY_GUIDANCE after substituting source guidance. Tests exercise CollusionProfile.quality_guidance(), not only module constants; priority guidance stays absent when general quality is disabled.
+
+DelegationTransport is opt-in only when local_context_compat and general_quality are both enabled. It runs after LosslessFactsNoteMiddleware, replaces only identical prior-tool string leaves with reversible tool-ID/JSON-Pointer references, validates exact round trips, and persists original affected inputs. Existing fact-note pointer paths remain stable. Its final reminder repeats the exact native task/expected_output without choosing roles; other modes and malformed JSON remain unchanged. Tests: test_collusion_delegation_transport.py.
+
+CurrentCodeFactsMiddleware.preserve_lexical_frontier defaults off and is enabled only for local_context_compat plus general_quality. Central retains every already-selected common_lexical_review observation, including exact excerpts and locations, instead of sampling the first two. This does not assert that the entire hypothesis collection was reviewed, impose a per-row ledger, or select roles. Tests cover actual request projection, immutable sources, default-off behavior and the real profile factory.
+
+In explicit html_format_only mode, validate_reader_report checks the declared HTML files when the exact current audit_report_contract.path is among them. Auxiliary non-HTML declarations are preserved unchanged in created_paths and recorded in ignored_non_html_declared_paths instead of rejecting the real report. Every declared HTML still undergoes owned-path/file/format validation; no HTML, a missing/malformed file, non-string declarations, or a mismatched contract cannot use this compatibility. Strict mode is unchanged. Regression: test_collusion_html_auxiliary_paths.py. No model JSON, completion status or native decisions are synthesized.
+
+Project party facts are gated by general_quality and cached once per CollusionProfile. project_parties.py reads only bounded current tender frontmatter with PDFium and an explicit role-label parser; a persisted MinerU fallback is allowed when no buyer field is found. It never infers a buyer from bidders, historical contracts or the project title. The source hash, original role quote and physical pages persist in outputs/current-project-parties.json; user_input, CurrentCodeFactsMiddleware and prepared subagent context expose the same packet, including before any calculation. DelegationTransport adds a short literal role reminder without choosing a role, step, verdict or repairing output. Tests: test_collusion_project_parties.py.
+
+
+Collusion original-PDF text caches use text-1.0.1-unicode-source. core.decode_pdf_code_units decodes valid UTF-16 pairs only; isolated units become U+FFFD with exact original code points and page offsets retained in text_unicode_notice. Context.pages republishes the undecoded-page warning after cache reuse. Do not infer a visible typo from an extraction placeholder, mutate original PDFs/MinerU snapshots, or repair model JSON. Regression: tests/test_collusion_extracted_unicode.py.
+
+
+Opt-in HTML format-only Reporter guidance and the local-general-quality DelegationTransport reminder explicitly distinguish avoiding repeated reads from the required current-contract file write. Acknowledgement-only replies are not reports; postwrite closing applies only after an actual successful write receipt. This is prompt clarification only: no forced tool_choice, role/step selection, synthetic receipt, JSON repair or automatic acceptance. Regression: test_collusion_reporter_delivery_clarity.py.
+
+围串标本机输入兼容扩展：绑定本次计算路径且完整读取的 `.json` 也可显示为无损结构化值，严格保留字段顺序与全部证据，以样式、前后空白保证逐字还原；非标准排版、重复键、截断读取不转换。当前请求重复的完整工具值可用精确后向引用复用，但已被其他引用定位的工具根保留原结构，默认通用流程关闭。原文件、原始日志、偏移和来源不改，不修复模型输出或控制原生调度。回归：test_collusion_source_json_projection.py、既有 JSONL/精确引用/委派传输测试。
+
+报价工具通用兼容：明确标注折扣（%）的开标/明细表在项目、投标人、包号及两表折扣一致后，按百分数单独保留并输出M13百分点差异。金额总价校验不放松；参照单价×数量仅核验表内算术，不能推导实际报价总额。M14仅保留真实跨轮折扣观察并披露基数可比性待核；M15不将公共折扣计价基数升级为相同投标单价。完整原格、来源、声明单位保留，无项目硬编码。回归：test_collusion_discount_quotes.py、既有报价身份/金额/算术测试。
+
+M12通用PDF兼容：命名导航目标无法定位页码（None、负值或单个目标解析异常）时，保留原名、未知页号及具体失败类型，不猜测页码、不丢弃后续有效导航，也不令整条结构审核中断。汇总未定位数量并明确列为覆盖缺口，不作为零异常或同源证据。原PDF及原生调度不变。回归：test_collusion_null_pdf_destination.py。
+
+本机围串标交接提示细化（现有local_context_compat+general_quality显式模式内，默认关闭）：取证角色按原生阶段JSON交付新增判断，确认语不能替代阶段结果；合理排除项用类别、数量、依据和原件定位，不重复抄整段财务/审计、公版模板。独立新风险、反证与未决仍须完整保留，不以约800字目标删判断；完整规则、双端原文与原始工具结果不变，Reporter完整HTML预算不变，不增加JSON修复或控制Central选择。回归：test_collusion_compact_stage_handoff.py。
+
+### Collusion source and quotation continuity
+
+`quality_signals` recognizes numbered response headings and explicit contract party tables as unverified source anchors. `price_sources` retains same-width, sequentially numbered quotation continuation rows on the same/next page with all source evidence; `quotation_continuation` supplies Decimal sums in printed units, printed-total and readability/continuation flags, never risk verdicts. M01/M02/M13 guidance preserves independent observed anomalies, verifies historical customer contracts and forbids partial-page sums as complete quote totals. Native scheduling and format-only HTML/JSON behavior remain. Synthetic regressions: `test_collusion_quote_continuation_quality.py`.
+
+M01 ordinary candidates additionally carry `source_identity_contexts` and `source_identity_relation` derived from actual evidence pages and unverified nearest contract anchors. Literal party cells are source facts, same-customer equality is whitespace-normalized only, and risk remains null. Both `m01_delivery.evidence_preview` and `fact_index` preserve the cards alongside full paired passages, including bounded Central previews. No automatic historical-contract exclusion is applied. Regression: `test_collusion_candidate_source_identity.py`.
+
+
+### Portable CollusionAudit operator workflow
+
+`collusion_audit/run_audit.py` bootstraps the backend/harness/vendor paths without requiring the original checkout. `app.experiments.collusion_audit.operator` accepts an explicit PDF-only manifest with bidder/role/round/lot, stages originals atomically and checks hashes plus complete immutable MinerU snapshots before starting per-rule native workers. A host-side queue bounds rule concurrency; it never chooses roles, steps or verdicts. All-no-thinking, empty long-term recall and format-only HTML delivery are explicit dedicated-entry flags. Native FINISH, real file and recorded report hash remain required for publishing. Batch locks and source/input/env fingerprints guard explicit resume; previous attempts and failed costs persist. Keyboard interruption only stops subprocess groups owned by that batch. Shared credential publication is explicitly owner-authorized; never place model credentials or actual service connection URLs in docs/examples. See `docs/COLLUSION_HANDOFF.md` and `tests/test_collusion_operator_handoff.py`.
+
+The operator binds `COLLUSION_OPERATOR_WORKSPACE` only in its host-created rule processes. The existing M03/M04/M07 calculation subprocess additionally accepts that prepared workspace as a write root; default roots are unchanged and request JSON cannot extend them. Original-project checks, immutable parsed facts and role decisions remain unchanged. Tests cover host-only binding and rejection of forged JSON write roots.

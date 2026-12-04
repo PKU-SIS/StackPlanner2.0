@@ -22,6 +22,8 @@ class SPExecutionExtensions:
     central_recovery_owned: bool = False
     central_model_overrides: dict[str, Any] | None = None
     subagent_middlewares: Callable[[SPSubagentTask], tuple[Any, ...]] | None = None
+    # Trusted deterministic result hook; None uses the normal executor.
+    subagent_result_override: Callable[[SPSubagentTask], Any | None] | None = None
     skill_names: tuple[str, ...] | None = None
     # Registered-tool argument identities, trusted Python only; default off.
     tool_call_key_fields: dict[str, tuple[str, ...]] | None = None

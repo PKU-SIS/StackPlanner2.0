@@ -529,6 +529,7 @@ class DR2SPExecutorProvider:
             adapter=adapter,
             writer=writer,
             result_observer=self.extensions.observe_result if self.extensions is not None else None,
+            result_override=self.extensions.subagent_result_override if self.extensions is not None else None,
             task_preparer=lambda task: _infer_task_skill_selection(
                 task,
                 available_skill_names=self.available_skill_names,
@@ -542,6 +543,7 @@ class _ProgressReportingExecutor:
     writer: Any = None
     task_preparer: Any = None
     result_observer: Any = None
+    result_override: Any = None
 
     def execute(self, task: SPSubagentTask) -> SPSubagentResult:
         if callable(self.task_preparer):
@@ -584,7 +586,11 @@ class _ProgressReportingExecutor:
                         }
                     )
         try:
-            result = self.adapter.execute(task)
+            result = self.result_override(task) if callable(self.result_override) else None
+            if result is None:
+                result = self.adapter.execute(task)
+            elif not isinstance(result, SPSubagentResult):
+                raise TypeError("Trusted result override must return SPSubagentResult or None")
             if self.result_observer is not None:
                 self.result_observer(task, result)
         except Exception as exc:

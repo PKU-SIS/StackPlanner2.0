@@ -37,6 +37,28 @@ def shared(records, key):
     ]
 
 
+def image_object_identity(page, key):
+    """Only reuse page-independent image objects within this one PDF reader."""
+    try:
+        path = key if isinstance(key, (tuple, list)) else [key]
+        current = page
+        for name in path:
+            if not isinstance(name, str) or name.startswith("~"):
+                return None  # Inline images have page-local identities.
+            resources = current.get("/Resources", {})
+            resources = resources.get_object() if hasattr(resources, "get_object") else resources
+            objects = resources.get("/XObject", {})
+            objects = objects.get_object() if hasattr(objects, "get_object") else objects
+            ref = objects[name]
+            current = ref.get_object() if hasattr(ref, "get_object") else ref
+        if current.get("/Subtype") != "/Image" or current.get("/ColorSpace") not in {"/DeviceRGB", "/DeviceGray", "/DeviceCMYK"}:
+            return None
+        identity = ref if hasattr(ref, "idnum") else getattr(current, "indirect_reference", None)
+        return (identity.idnum, identity.generation) if identity is not None else None
+    except (KeyError, AttributeError, TypeError):
+        return None
+
+
 def image_records(ctx, doc):
     cache = ctx.cache / (
         digest((doc["sha256"] + "images-v1" + str(doc.get("pages"))).encode())
@@ -47,11 +69,16 @@ def image_records(ctx, doc):
     else:
         raw = []
         reader = PdfReader(doc["_path"])
+        fingerprints = {}
         for pnum, page in selected_pages(doc, reader):
             try:
                 images = page.images
                 for key in images.keys():
                     try:
+                        identity = image_object_identity(page, key)
+                        if identity is not None and identity in fingerprints:
+                            raw.append({**fingerprints[identity], "page": pnum, "image_name": str(key)})
+                            continue
                         item = images[key]
                         im = item.image.convert("RGB")
                         if im.width < 40 or im.height < 40:
@@ -84,6 +111,8 @@ def image_records(ctx, doc):
                                 "grayscale_stddev": spread,
                             }
                         )
+                        if identity is not None:
+                            fingerprints[identity] = {k: v for k, v in raw[-1].items() if k not in {"page", "image_name"}}
                     except Exception as e:
                         raw.append(
                             {

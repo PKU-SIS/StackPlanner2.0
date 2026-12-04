@@ -130,6 +130,11 @@ def rule_level_skill(text):
 
 
 class CollusionProfile:
+    empty_memory_recall = False
+    all_no_thinking = False
+    html_format_only = False
+    literal_report_edits = False
+    local_context_compat = False
     reporter_delivery = False
     central_efficiency = False
     resilient_delivery = False
@@ -240,6 +245,30 @@ class CollusionProfile:
         self.tools = self.adapters.build()
         self.manifest = json.loads((self.project / "manifest.json").read_text())
 
+    def current_parties(self):
+        if not self.general_quality:
+            return None
+        if not hasattr(self, "_current_party_facts"):
+            from .knowledge import atomic
+            from .project_parties import current_party_facts
+
+            self._current_party_facts = current_party_facts(self.project, self.manifest, self.knowledge)
+            self.adapters.current_party_facts = self._current_party_facts
+            self.outputs.mkdir(parents=True, exist_ok=True)
+            atomic(self.outputs / "current-project-parties.json", self._current_party_facts)
+            self.trace.event(
+                "collusion.current_project_party_fields",
+                observation_count=len(self._current_party_facts["observations"]),
+                buyer_field_found=self._current_party_facts["buyer_field_found"],
+                source="current_tender_originals_and_persistent_snapshot",
+                risk_verdict=None,
+            )
+        return self._current_party_facts
+
+    def party_context_text(self):
+        parties = self.current_parties()
+        return "\n【当前项目主体角色原文事实；不是风险结论】\n" + json.dumps(parties, ensure_ascii=False, separators=(",", ":")) if parties is not None else ""
+
     def output_path(self, path):
         prefix = "/mnt/user-data/outputs/"
         if not path.startswith(prefix):
@@ -260,6 +289,16 @@ class CollusionProfile:
                 + (central_reader_guidance(resilient_read_guidance(READER_GUIDANCE) if self.resilient_delivery else READER_GUIDANCE) if central else (resilient_read_guidance(READER_GUIDANCE) if self.resilient_delivery else READER_GUIDANCE))
                 + "\n各阶段交接时请保留自然企业名、原件名、页码、真实引文、排除依据和未核事项。内部编号仍用于计算与追踪，但不得要求把它们抄入HTML正文。"
             )
+        if self.local_context_compat:
+            skill += (
+                "\n【本地模型上下文】本机上限262144 tokens。同一实际请求内逐字相同的代码事实和长原文可按明确引用复用，完整文字至少保留一次，原始文件仍完整可读。"
+                "连续文件/候选读取每次按180000字节传输，不按候选数量限额；next_offset、remaining_candidate_ids或oversized_candidate_refs明确剩余入口。"
+                "本次委派工具正文较长时预留真实阶段回复，未完成事项如实partial；不将传输范围当成审核覆盖，后续角色、步骤及是否补查仍由Central自主选择。"
+            )
+        if self.literal_report_edits:
+            from .report_edits import GUIDANCE
+
+            skill += "\n" + GUIDANCE
         if central:
             skill = central_skill(skill)
         if central and self.general_quality:
@@ -338,6 +377,22 @@ class CollusionProfile:
         )
 
     def prepare_task(self, task):
+        if self.html_format_only:
+            # Narrow only known role-exclusive writers, preserving every other
+            # Central selection and native unknown-tool enforcement.
+            forbidden = set()
+            if task.subagent_type != "reporter":
+                forbidden.add("revise_html")
+            if task.subagent_type not in {"coder", "reporter"}:
+                forbidden.add("write_file")
+            original = list(task.allowed_tools)
+            task.allowed_tools = [name for name in original if name not in forbidden]
+            selected = task.metadata.get("tool_names")
+            if isinstance(selected, list):
+                task.metadata["tool_names"] = [name for name in selected if name not in forbidden]
+            removed = sorted(forbidden.intersection(original + (selected if isinstance(selected, list) else [])))
+            if removed:
+                self.trace.event("collusion.role_tool_scope_projection", role=task.subagent_type, removed=removed, other_selected_tools_unchanged=True)
         if self.quality_controls and task.subagent_type == "perception" and not task.input_refs:
             import hashlib
             import re
@@ -397,13 +452,15 @@ class CollusionProfile:
         if task.subagent_type != "memory_recaller":
             from deerflow.sp.subagents.adapter import SPToolExecutionContract
 
-            read_only = tuple(tool.name for tool in self.tools if tool.name not in {"write_file", "audit_record_reviews", "audit_add_review_units"})
+            read_only = tuple(tool.name for tool in self.tools if tool.name not in {"write_file", "revise_html", "audit_record_reviews", "audit_add_review_units"})
             writers = (("write_file",) if task.subagent_type in {"coder", "reporter"} else ()) + (("audit_record_reviews", "audit_add_review_units") if self.adapters.ledger is not None else ())
+            if task.subagent_type == "reporter" and any(tool.name == "revise_html" for tool in self.tools):
+                writers += ("revise_html",)
             task.tool_execution_contract = SPToolExecutionContract(
                 execution_tools=read_only,
                 read_only_tools=read_only,
                 artifact_write_tools=writers,
-                require_result_protocol=True,
+                require_result_protocol=not (self.html_format_only and task.subagent_type == "reporter"),
             )
             if task.subagent_type == "coder":
                 task.metadata["requires_implementation"] = False
@@ -484,6 +541,10 @@ class CollusionProfile:
                 item["fact_body_transport"] = "Complete current code facts are supplied by the canonical current_code_facts message; original files and all collection paths stay available."
                 unique[item["audit_run_id"]] = item
             calculation_runs = list(unique.values())
+            if self.local_context_compat:
+                from .task_facts_transport import calculation_identity_transport
+
+                calculation_runs = [calculation_identity_transport(row, self.adapters.fact_indexes) for row in calculation_runs]
         task.context_refs["audit_calculation_runs"] = calculation_runs
         task.context_refs["audit_task_context"] = {
             "rule": self.rule,
@@ -534,6 +595,17 @@ class CollusionProfile:
             self.explicit_report_contract(task, calculation_runs)
         if self.report_format == "html":
             self.prepare_reader_report(task)
+        if self.local_context_compat and task.subagent_type == "memory_recaller":
+            # Recall is not document review. Preserve the native query, rules,
+            # manifest, pinned feedback and memory tools; omit only guidance
+            # for unrelated evidence collection and reader-report generation.
+            context = task.context_refs["audit_task_context"]
+            for key in ("domain_guidance", "quality_guidance", "knowledge"):
+                context.pop(key, None)
+            task.context_refs.pop("reader_report_goal", None)
+            task.context_refs.pop("reader_source_facts", None)
+            task.context_refs["memory_role_scope"] = "本次仅完成原生只读记忆召回；原始召回问题、完整规则、项目清单和当前任务记忆保持原样。审核工具、RAG及报告指导由实际取证和报告角色接收；不在此阶段执行文档审核或撰写报告。"
+            self.trace.event("collusion.memory_context_projection", action_id=task.action_id, native_query_unchanged=True, complete_rule_retained=True, audit_roles_unchanged=True)
         self.trace.event(
             "collusion.task_prepared",
             role=task.subagent_type,
@@ -542,7 +614,7 @@ class CollusionProfile:
         )
 
     def configure_subagent(self, task, config):
-        permitted = [tool.name for tool in self.tools if tool.name != "write_file" or task.subagent_type in {"coder", "reporter"}]
+        permitted = [tool.name for tool in self.tools if (tool.name != "write_file" or task.subagent_type in {"coder", "reporter"}) and (tool.name != "revise_html" or task.subagent_type == "reporter")]
         if task.subagent_type == "memory_recaller":
             permitted = ["read_file"]
         permitted = [name for name in permitted if name not in set(config.disallowed_tools or [])]
@@ -554,7 +626,11 @@ class CollusionProfile:
         extra = subagent_skill.replace("RULE_ID", self.rule_id) + "\n本次完整规则和原件清单位于 context_refs.audit_task_context，必须完整应用，不以委派摘要替代。"
         if task.subagent_type == "reporter":
             extra += (
-                "\n【本次原生文件交付契约】只用write_file创建 " + task.context_refs["audit_report_contract"]["path"] + "；文件名已包含当前action_id，逐字使用，不改为固定Mxx.md，不覆盖旧文件。"
+                "\n【本次原生文件交付契约】只用"
+                + ("write_file或revise_html" if self.literal_report_edits else "write_file")
+                + "创建 "
+                + task.context_refs["audit_report_contract"]["path"]
+                + "；文件名已包含当前action_id，逐字使用，不改为固定Mxx.md，不覆盖旧文件。"
                 "artifact_type=report，artifact_content=null，created_paths只列该实际创建的路径。"
                 "报告已披露的数据或适用性局限放正文和artifact_metadata.data_limitations。"
                 "evidence_gaps只表示本次委派尚未完成的报告工作；无未完成工作时evidence_gaps=[]且completion_status=complete。"
@@ -606,6 +682,8 @@ class CollusionProfile:
                     capacity.update(model_timeout_seconds=timeout, model_request_deadline_seconds=timeout)
         if task.subagent_type == "researcher" and self.researcher_no_thinking:
             capacity["model_thinking_enabled"] = False
+        if self.all_no_thinking:
+            capacity["model_thinking_enabled"] = False
         if self.resilient_delivery and task.subagent_type in {"coder", "researcher"}:
             capacity["tool_call_limit"] = 64
         base_prompt = config.system_prompt or ""
@@ -614,10 +692,18 @@ class CollusionProfile:
 
             base_prompt = html_protocol(base_prompt)
             extra = html_protocol(extra) + "\n" + READER_GUIDANCE
-        if self.general_quality and task.subagent_type == "reporter":
+        if self.general_quality and task.subagent_type == "reporter" and not self.html_format_only:
             extra += "\n【本次原始证据等级字面量】artifact_metadata.evidence_level必须原样填写：" + str(self.rule.get("证据等级") or "") + "。这是当前完整规则原值，不能遗漏、改写或用风险意见代替。正文可用自然语言解释，但不得自造其他等级。"
         if self.resilient_delivery:
             extra = resilient_read_guidance(extra)
+        if self.literal_report_edits and task.subagent_type == "reporter":
+            from .report_edits import GUIDANCE
+
+            extra += "\n" + GUIDANCE
+        if self.html_format_only and task.subagent_type == "reporter":
+            from .fast_delivery import GUIDANCE
+
+            extra += "\n" + GUIDANCE
         return replace(
             config,
             **capacity,
@@ -634,17 +720,25 @@ class CollusionProfile:
 
         from .closing import BudgetClosingMiddleware
         from .control_scope import CompactControlScopeMiddleware
+        from .delegation_transport import DelegationTransport
         from .fact_context import CurrentCodeFactsMiddleware
+        from .prompt_references import LosslessFactsNoteMiddleware
         from .repetition import DelegationReadScopeMiddleware
         from .review_budget import ReviewBudgetMiddleware
         from .vision import AuditImageRequestMiddleware
 
+        if self.literal_report_edits and self.report_format == "html" and self.quality_controls and not any(tool.name == "revise_html" for tool in self.tools):
+            from .report_edits import build_revision_tool
+
+            self.tools.append(build_revision_tool(self.adapters))
         return SPExecutionExtensions(
             tools=tuple(self.tools),
             central_recovery_owned=self.central_efficiency,
             central_model_overrides=central_model_overrides() if self.central_efficiency else None,
             central_middlewares=(
-                CurrentCodeFactsMiddleware(self.adapters, compact_paired_source_view=True, compact_control_navigation=True),
+                CurrentCodeFactsMiddleware(
+                    self.adapters, compact_paired_source_view=True, compact_control_navigation=True, reuse_tool_facts=self.local_context_compat, preserve_lexical_frontier=self.local_context_compat and self.general_quality
+                ),
                 CompactControlScopeMiddleware(enabled=True),
                 *((CentralDecisionMiddleware(self),) if self.central_efficiency else ()),
             )
@@ -668,11 +762,16 @@ class CollusionProfile:
             finish_validator=self.reader_finish_error if self.report_format == "html" else ((lambda action, context: self.adapters.ledger.finish_error()) if self.adapters.ledger is not None else None),
             observe_result=self.observe_result if self.knowledge or self.report_format == "html" else None,
             configure_subagent=self.configure_subagent,
+            subagent_result_override=(lambda task: self.empty_memory_result(task)) if self.empty_memory_recall else None,
             callbacks=(self.trace,),
             subagent_middlewares=lambda task: (
                 AuditDelegationRequestMiddleware(action_id=task.action_id, role=task.subagent_type, trace=self.trace),
                 AuditImageRequestMiddleware(self.trace, adapter=self.adapters if self.quality_controls else None),
-                *((CurrentCodeFactsMiddleware(self.adapters, preloaded_task=task if self.report_format == "html" and self.rule_id != "M06" else None),) if self.quality_controls else ()),
+                *(
+                    (CurrentCodeFactsMiddleware(self.adapters, preloaded_task=task if self.report_format == "html" and self.rule_id != "M06" else None, reuse_tool_facts=self.local_context_compat),)
+                    if self.quality_controls and not (self.local_context_compat and task.subagent_type == "memory_recaller")
+                    else ()
+                ),
                 *(
                     (
                         DelegationReadScopeMiddleware(task.action_id),
@@ -681,6 +780,7 @@ class CollusionProfile:
                             compact_results=self.quality_controls,
                             close_repeated_reads=self.quality_controls,
                             enforce_read_limits=not self.resilient_delivery,
+                            write_tool_names=("write_file", "revise_html") if self.literal_report_edits else ("write_file",),
                             report_path=task.context_refs.get("audit_report_contract", {}).get("path") if self.quality_controls and task.subagent_type == "reporter" else None,
                         ),
                     )
@@ -689,13 +789,35 @@ class CollusionProfile:
                 ),
                 *(
                     (ReviewBudgetMiddleware(self.trace, expected_grade=str(self.rule.get("证据等级") or "") if task.subagent_type == "reporter" else None),)
-                    if self.general_quality and task.subagent_type in {"coder", "researcher", "perception", "reporter"}
+                    if self.general_quality and task.subagent_type in {"coder", "researcher", "perception", "reporter"} and not (self.html_format_only and task.subagent_type == "reporter")
                     else ()
                 ),
                 *((self.reporter_delivery_middleware(task),) if self.reporter_delivery and task.subagent_type == "reporter" else ()),
+                *(
+                    (
+                        LosslessFactsNoteMiddleware(
+                            self.trace,
+                            enabled=True,
+                            action_id=task.action_id,
+                            single_system_message=True,
+                            compact_report_assets=task.subagent_type == "reporter",
+                            compact_task_frame=task.subagent_type in {"coder", "researcher", "perception"},
+                            compact_source_json_text=task.subagent_type in {"coder", "researcher", "perception", "reporter"},
+                            prioritize_scoped_snapshots=task.subagent_type in {"coder", "researcher", "perception"},
+                        ),
+                    )
+                    if self.local_context_compat
+                    else ()
+                ),
+                *((DelegationTransport(task, self.trace, enabled=True),) if self.local_context_compat and self.general_quality else ()),
             ),
             skill_names=("stackplanner-long-task", "stackplanner-reporting", "collusion-reporting-html") if self.reporter_delivery else ("stackplanner-long-task", "stackplanner-reporting"),
         )
+
+    def empty_memory_result(self, task):
+        from .fast_delivery import empty_memory_result
+
+        return empty_memory_result(task, self.trace)
 
     def reporter_delivery_middleware(self, task):
         from .reporter_delivery import ReporterDeliveryMiddleware
@@ -705,7 +827,23 @@ class CollusionProfile:
         if self.general_quality and self.report_format == "html" and isinstance(path, str):
             from .postwrite import PostWriteProtocolProjection
 
-            delivery.postwrite_projection = PostWriteProtocolProjection(task.action_id, self.outputs, path, str(self.rule.get("证据等级") or ""), trace=self.trace, json_mode=True, retain_source_context=self.rule_id == "M06")
+            delivery.postwrite_projection = PostWriteProtocolProjection(
+                task.action_id,
+                self.outputs,
+                path,
+                str(self.rule.get("证据等级") or ""),
+                trace=self.trace,
+                json_mode=True,
+                retain_source_context=self.rule_id == "M06" and not self.html_format_only,
+                required_metadata_fields={
+                    "visual_reviewed_candidates": "仅列实际向模型提交双端图像且已完成语义判读的候选编号；依据此前真实判读记录与输入回执交叉核对，未查看或仅有OCR的候选不得列入。",
+                    "ocr_reviewed_candidates": "仅列实际核对双端OCR/文字内容并形成判断的候选编号；有文字定位不等于已阅读，不能由看图编号自动推出。",
+                    "candidate_page_count": "代码候选双端原件物理页去重总数，来自真实候选端点统计；不是已查看页数，不按页码区间长度相加。",
+                }
+                if self.rule_id == "M06" and not self.html_format_only
+                else None,
+                write_tool_names=("write_file", "revise_html") if self.literal_report_edits else ("write_file",),
+            )
         return delivery
 
     def observe_result(self, task, result):
@@ -724,7 +862,7 @@ class CollusionProfile:
                 "reporter.delivery_missing", action_id=task.action_id, error=result.error, result_status=str(result.status), reason="No report file; retain original transport or protocol failure, skip secondary HTML/fact diagnostics"
             )
             return
-        if self.quality_controls and task.subagent_type == "reporter":
+        if self.quality_controls and task.subagent_type == "reporter" and not self.html_format_only:
             self.validate_report_facts(task, result)
         if self.report_format == "html" and (task.subagent_type == "reporter" or result.artifact_type == "report"):
             self.validate_reader_report(task, result)
@@ -793,6 +931,7 @@ class CollusionProfile:
                 + self.rule["规则名称"]
                 + "”风险审核，交付面向业务读者的独立中文HTML报告。先使用本项现成代码工具，再根据证据自主分析和补查；取证、复核、角色与步骤由原生Central决定，不编写程序。\n"
                 + self.instructions(central=central)
+                + self.party_context_text()
             )
         return (
             "请完成当前项目的"
@@ -803,6 +942,7 @@ class CollusionProfile:
             + self.rule_id.lower()
             + "工具，再结合输出和原件自主安排分析、复核和报告；不要编写程序。请由原生SP2自主选择执行角色和后续轨迹。\n"
             + self.instructions(central=central)
+            + self.party_context_text()
         )
 
     def evidence_role_names(self):
@@ -813,13 +953,26 @@ class CollusionProfile:
 
         text = guidance(self.rule_id)
         if self.general_quality:
-            from .quality_guidance import RULES
+            from .quality_guidance import CURRENT_PARTY_GUIDANCE, GENERAL_QUALITY_V2, PRIORITY_QUALITY_GUIDANCE, RULES, SCOPED_WORK_GUIDANCE
             from .review_quality import guidance as source_guidance
 
             existing = RULES.get(self.rule_id, "")
             if self.rule_id == "M01":
                 existing = existing.replace("全757或任意项目的全候选", "本次全量候选").replace("优先核对较长服务/实施近同、多个对应段落和稳定替换，", "关注共享内容中未被公共来源解释的实际改动，不按章节类别直接排除；")
-            text = source_guidance(self.rule_id) + "\n" + existing + "\n完整代码明细仍可读，索引只作导航；按当前原生协议和文件契约交付，保留规则原始证据等级。"
+            text = (
+                source_guidance(self.rule_id)
+                + "\n"
+                + existing
+                + "\n"
+                + SCOPED_WORK_GUIDANCE
+                + "\n"
+                + GENERAL_QUALITY_V2
+                + "\n"
+                + PRIORITY_QUALITY_GUIDANCE
+                + "\n"
+                + CURRENT_PARTY_GUIDANCE
+                + "\n完整代码明细仍可读，索引只作导航；按当前原生协议和文件契约交付，保留规则原始证据等级。"
+            )
         if self.report_format == "html":
             text = text.replace("正文写“视觉判读候选数：N”", "正文覆盖表写“逐对查看图像”及实际组数")
             text = text.replace("正文逐字写“候选涉及唯一页数：N”和“OCR文本判读候选数：N”", "正文覆盖表分别写“涉及不同页面”及页数、“逐对核对扫描文字”及组数")
@@ -972,16 +1125,25 @@ class CollusionProfile:
         from .reader_source_facts import reader_source_facts
 
         task.context_refs["reader_source_facts"] = reader_source_facts(self.adapters, self.manifest)
+        parties = self.current_parties()
+        if parties is not None:
+            task.context_refs["current_project_parties"] = parties
         if task.subagent_type != "reporter":
             return
         # The identical guide is already installed once in this role's system prompt.
         task.context_refs["audit_task_context"]["domain_guidance"] = task.context_refs["audit_task_context"]["domain_guidance"].replace(READER_GUIDANCE, "")
         task.context_refs["reader_report_context"] = reader_context(self.rule, self.manifest)
+        if self.local_context_compat:
+            from .template_assets import INSTRUCTION, reference_template
+
+            task.context_refs["reader_report_context"].update(layout_template=reference_template(), static_asset_instruction=INSTRUCTION)
         requirements = task.context_refs.setdefault("report_requirements", {})
         contract = task.report_reference_contract
         raw = contract.required_literals if contract else tuple(requirements.get("required_literal_tokens") or ())
         required = tuple(token for token in raw if not INTERNAL_IDS.search(token) and not INTERNAL_NAMES.search(token))
-        task.report_reference_contract = SPReportReferenceContract(required_literals=required, catalogs=contract.catalogs if contract else (), content_type="text/html")
+        task.report_reference_contract = SPReportReferenceContract(
+            required_literals=() if self.html_format_only else required, catalogs=() if self.html_format_only else contract.catalogs if contract else (), content_type="text/html", format_only=self.html_format_only
+        )
         requirements["required_literal_tokens"] = list(required)
         requirements["output_format"] = "html"
         requirements["reader_identity_policy"] = "Internal IDs are bound in trusted metadata, never in the HTML document."
@@ -997,6 +1159,16 @@ class CollusionProfile:
         metadata["audit_context_binding"] = {"rule_id": self.rule_id, "calculation_run_ids": runs, "sp_execution_run_id": task.run_id, "format": "html", "host_stamped": True}
         paths = metadata.get("created_paths")
         errors, warnings = [], []
+        ignored_non_html_paths = []
+        # A native file recovery can preserve an auxiliary stem/Markdown claim
+        # beside the actual current HTML. Validate the HTML contract without
+        # rewriting either the model reply or its original declared paths.
+        expected_path = task.context_refs.get("audit_report_contract", {}).get("path")
+        if self.html_format_only and isinstance(paths, list) and paths and all(isinstance(path, str) for path in paths) and isinstance(expected_path, str) and expected_path in paths:
+            html_paths = [path for path in paths if Path(path).suffix.lower() == ".html"]
+            if expected_path in html_paths:
+                ignored_non_html_paths = [path for path in paths if Path(path).suffix.lower() != ".html"]
+                paths = html_paths
         if not isinstance(paths, list) or not paths or any(not isinstance(path, str) or Path(path).suffix.lower() != ".html" for path in paths):
             errors.append("最终报告须实际创建当前委派的HTML文件，不能用Markdown或阶段正文替代。")
         else:
@@ -1006,10 +1178,24 @@ class CollusionProfile:
                 except (OSError, ValueError):
                     errors.append("最终HTML文件尚未实际创建或不属于当前任务。")
                     continue
-                review = html_report_review(text, expected_grade=str(self.rule.get("证据等级") or ""), rule_id=self.rule_id, metadata=metadata)
+                if self.html_format_only:
+                    from .fast_delivery import html_format_errors
+
+                    review = {"errors": html_format_errors(text), "warnings": []}
+                else:
+                    review = html_report_review(text, expected_grade=str(self.rule.get("证据等级") or ""), rule_id=self.rule_id, metadata=metadata)
+                if self.general_quality and self.rule_id in {"M13", "M15"}:
+                    from .numeric_integrity import calculation_feedback
+
+                    for index in self.adapters.fact_indexes.values():
+                        review["errors"] += calculation_feedback(text, index.get("general_quality_review", {}))
                 errors += review["errors"]
                 warnings += review["warnings"]
         metadata["reader_report_checks"] = {"passed": not errors, "errors": list(dict.fromkeys(errors)), "warnings": list(dict.fromkeys(warnings)), "json_repair": False}
+        if ignored_non_html_paths:
+            metadata["reader_report_checks"]["ignored_non_html_declared_paths"] = ignored_non_html_paths
+        if self.html_format_only:
+            metadata["reader_report_checks"]["scope"] = "html_format_and_deterministic_price_values" if self.general_quality and self.rule_id in {"M13", "M15"} else "html_format_only"
         if errors:
             result.completion_status = "partial"
             metadata["completion_status"] = "partial"
@@ -1033,9 +1219,19 @@ class CollusionProfile:
                 path = self.output_path(str(ref.get("virtual_path", "")))
                 if path.suffix.lower() != ".html":
                     return "本次最终交付要求独立HTML文件。"
-                errors = validate_html_report(path.read_text(), expected_grade=str(self.rule.get("证据等级") or ""), rule_id=self.rule_id, metadata=ref.get("metadata") or {})
+                if self.html_format_only:
+                    from .fast_delivery import html_format_errors
+
+                    errors = html_format_errors(path.read_text())
+                else:
+                    errors = validate_html_report(path.read_text(), expected_grade=str(self.rule.get("证据等级") or ""), rule_id=self.rule_id, metadata=ref.get("metadata") or {})
             except (OSError, ValueError):
                 return "本次最终HTML文件尚未实际创建或不属于当前任务。"
+            if self.general_quality and self.rule_id in {"M13", "M15"}:
+                from .numeric_integrity import calculation_feedback
+
+                for index in self.adapters.fact_indexes.values():
+                    errors += calculation_feedback(path.read_text(), index.get("general_quality_review", {}))
             if not any(row.get("status") != "error" for row in self.adapters.runs):
                 errors.append("本项审核尚无实际代码工具结果。")
             return "；".join(errors) if errors else None

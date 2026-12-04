@@ -24,6 +24,11 @@ M03的requirement_origin_scope_observations是基础检测初始状态；respons
 完整读过现有参照仍没有对应条款且明确指向清单外附件时，如实保留局限；重复换词检索不能补出未提供附件。对原图已证的共同异常可同时保留真实线索与公共来源未确认，不能要求先证明所有外部来源均不存在，也不因来源待核直接升级为串通结论。审核深度、是否再取证及何时报告仍由Central自主决定。
 """
 
+COMMON += (
+    "\nM03/M04的alignment_review_pairs仅是待核对的近似要求配对，保留两端要求、实际响应、列定位及原始来源。必须先核对原表；"
+    "它不证明要求相同、共同负偏离或公共来源已排除。精确配对为0但有此类候选时，不得据此声称所有响应均不同或没有可比较条款。\n"
+)
+
 RULES = {
     "M01": (
         "重点覆盖非模板正文，也覆盖资格声明、承诺、商务条款中偏离公共来源的共同改写。查看common_reference_differences；相"
@@ -43,6 +48,7 @@ RULES = {
         "候选数、不同页数、实际逐对看图数分别统计。对未查看图像只说明未核；同类公版界面不能自动排除全部候选。优先核相同特有缺陷、签章、业务标识和非公版区域，正确区分主体。像素哈希不同不能排除压缩、缩放或裁切后的复用，须根据可见内容差异或有据的公共来源说明排除范围。"
     ),
     "M07": (
+        "同时查看subject_drift_findings与subject_drift_observations：比较同一编号段落序列的前项、当前项、后项主语及原始句末标点，跨页须保留原件页码。称谓为我方/我单位等同义自称时，不得表述为法律主体发生变化；应判断是否出现局部A-B-A称谓漂移，并核实多家是否在同一实质条款出现同样变化及伴随标点变化。逐家引用前后文与原图，核对应招标/公共模板的同段变化；公共文件别处出现同词不能排除此处异常，无匹配也不证明私有底稿。该组合可支持共同编辑痕迹线索，仍须区分原件事实、OCR噪声、普通文风及未排除的共同模板解释，不能直接认定串标。"
         "共同错误必须在双方同一处成立；单侧错误、正常选项填写和共同删去不等号后填写合格边界值不能自动当作共错。同时查看delimiter_structure_findings；分散在整句、网址前后或嵌套中的少开多闭、少闭和交叉错配也可能构成同位共错，不能只查连续符号。逐端抄录异常片段与招标对应片段，说明同一语义位置的新增/继承差异；公共文件另一处也有括号错误不能排除此处共同异常。局部配对正常不等于整段配对正确；结合reference_unit_delimiter_events及原图，分别描述网址等局部和段首、段尾的开闭关系。公共来源同段可有另一种缺口，不能写成整段全部正确，也不能据此排除不同位置的新增异常。全半角字形差异本身不等于配对错误。先核原图排除OCR丢符号、跨单元/跨页截断和正常列表序号。来源未确认不等于已排除，也不等于已证私有底稿。结合common_reference_"
         "differences核共同改写，涉及错字和表格位置以原图为准。先证明错误，再讨论共享原因。如实申报负偏离不等于共同编辑错误，普通产品参数不足或共有配置不能自动升级为高特异编辑指纹；需要另有可核的错字、错置或非模板编辑副作用。各投标人证照、审计报告、授权书填写各自公司、人员"
         "、地址，或标准认证范围不同，不能说成把对方材料换成自己：替换次数也不是独立证据数量。需要额外核出非模板正文或不正常编辑副作用，才可评价派生特"
@@ -72,6 +78,11 @@ def guidance(rule_id):
 
 
 COLLECTIONS = (
+    "shared_lexical_hypotheses",
+    "alignment_review_pairs",
+    "shared_semantic_review_contexts",
+    "subject_drift_findings",
+    "subject_drift_observations",
     "requirement_origin_scope_observations",
     "response_public_source_observations",
     "reference_source_observations",
@@ -89,6 +100,35 @@ COLLECTIONS = (
 )
 
 
+def response_column_cautions(rows):
+    """Point out possible extraction problems without editing original cells."""
+    import re
+
+    result = []
+    for offset, row in enumerate(rows):
+        reasons = []
+        requirement = str(row.get("requirement", ""))
+        if re.match(r"^\s*我(?:司|方|公司|单位)\s*(?:承诺|完全响应|保证)", requirement):
+            reasons.append("要求单元格带供应商承诺口吻：核对原表列归属；声明模板也可能采用该口吻，不能直接认定原文错误。")
+        item = str(row.get("item_no", ""))
+        if row.get("column_inference") == "original_pdf_header_geometry" and item and not re.fullmatch(r"[0-9一二三四五六七八九十百零〇、.()（）★▲△]+", item):
+            reasons.append("几何抽取的序号不是通常编号：核对是否混入页眉或正文，不把该记录直接当作独立条款。")
+        if reasons:
+            result.append(
+                {
+                    "response_inventory_offset": offset,
+                    "document_id": row.get("document_id"),
+                    "item_no": item,
+                    "requirement": requirement,
+                    "response": row.get("response", ""),
+                    "evidence_refs": row.get("evidence_refs", []),
+                    "reasons": reasons,
+                    "risk_verdict": None,
+                }
+            )
+    return result
+
+
 def fact_navigation(packet, virtual_root):
     import json
 
@@ -96,6 +136,15 @@ def fact_navigation(packet, virtual_root):
 
     collections = unpack_complete_result(packet)["collections"]
     result = {}
+    cautions = response_column_cautions(collections.get("response_inventory", []))
+    if cautions:
+        result["response_column_cautions"] = {
+            "count": len(cautions),
+            "records": cautions[:6],
+            "remaining_inventory_offsets": [r["response_inventory_offset"] for r in cautions[6:]],
+            "full_collection_path": virtual_root + "/response_inventory.jsonl",
+            "not_an_original_error_or_risk_verdict": True,
+        }
     for name in COLLECTIONS:
         rows = collections.get(name, [])
         if not rows:
@@ -160,14 +209,25 @@ def fact_navigation(packet, virtual_root):
                     {
                         "offset": offset,
                         "document_ids": row.get("document_ids"),
+                        "scope_comparison_status": row.get("scope_comparison_status", "scope_and_clause_correspondence_require_review"),
+                        "current_tender_rewrite_verified": row.get("current_tender_rewrite_verified", False),
                         "shared_reference_edits": row.get("shared_reference_edits"),
                         "selected_reference": {"document_id": row.get("reference_document_id"), "physical_pages": row.get("reference_source", {}).get("physical_pages", []), "quote": row.get("reference_source", {}).get("text", "")},
                         "reference_candidates": row.get("public_source_candidates", []),
-                        "sources": [{"document_id": endpoint.get("document_id"), "physical_pages": endpoint.get("physical_pages"), "page": endpoint.get("page")} for endpoint in row.get("bid_sources", [])],
+                        "sources": [
+                            {"document_id": endpoint.get("document_id"), "physical_pages": endpoint.get("physical_pages"), "page": endpoint.get("page"), "section_lineage": endpoint.get("material_context", {}).get("section_lineage", {})}
+                            for endpoint in row.get("bid_sources", [])
+                        ],
                         "source_excerpt": row.get("bid_sources", [{}])[0].get("text", "")[:90],
                     }
                 )
+        sentence_view = {}
+        if name == "shared_semantic_review_contexts":
+            from bid_audit.shared_semantics import sentence_overview
+
+            sentence_view = {"sentence_overview": sentence_overview(rows)}
         result[name] = {
+            **sentence_view,
             "source_observation_index": source_index,
             "source_observation_index_complete": bool(source_index),
             "count": len(rows),
@@ -187,8 +247,12 @@ def decision_source_card(navigation):
         edits = row.get("shared_reference_edits") or []
         if not edits:
             continue
-        key = tuple((e["shared"], e["reference"]) for e in edits)
-        group = groups.setdefault(key, {"shared_reference_edits": edits, "collection_offsets": [], "document_ids": set()})
+        scope = row.get("scope_comparison_status", "scope_and_clause_correspondence_require_review")
+        key = (scope, tuple((e["shared"], e["reference"]) for e in edits))
+        group = groups.setdefault(key, {"shared_reference_edits": edits, "scope_comparison_status": scope, "collection_offsets": [], "document_ids": set(), "endpoint_source_scopes": []})
+        for endpoint in row.get("sources", []):
+            if endpoint not in group["endpoint_source_scopes"]:
+                group["endpoint_source_scopes"].append(endpoint)
         locations = group.setdefault("reference_source_locations", [])
         selected_reference = row.get("selected_reference")
         if selected_reference and selected_reference not in locations:
@@ -206,4 +270,15 @@ def decision_source_card(navigation):
         group["reference_correspondence_verified"] = False
         group["collection_offsets"].append(row["offset"])
         group["document_ids"].update(row.get("document_ids") or [])
-    return [{**group, "document_ids": sorted(group["document_ids"]), "note": "词法共同改动，须核实原图及该段公共来源；章节或文件名称本身不能证明这些改动由模板规定，不自动判风险。"} for group in groups.values()]
+    return [
+        {
+            **group,
+            "document_ids": sorted(group["document_ids"]),
+            "note": (
+                "合同身份与对应封面随本条引文交接：不能将普通历史合同措辞描述为双方修改本次招标，也不能因超出本次招标就断言非模板或高特异。仍保留历史材料中的真实共文、私有信息与异常错误；未证明本次对应关系。"
+                if group["scope_comparison_status"] == "contract_attachment_not_verified_as_current_response"
+                else "词法措辞比较，须核实原图、材料角色及同一条款对应；未验证参照不能写成已证实共同修改本次招标，不自动判风险。"
+            ),
+        }
+        for group in groups.values()
+    ]

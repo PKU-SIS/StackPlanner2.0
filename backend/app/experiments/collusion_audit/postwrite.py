@@ -9,7 +9,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 
 class PostWriteProtocolProjection:
-    def __init__(self, action_id, outputs, report_path, expected_grade, trace=None, *, json_mode=False, retain_source_context=False):
+    def __init__(self, action_id, outputs, report_path, expected_grade, trace=None, *, json_mode=False, retain_source_context=False, write_tool_names=("write_file",), required_metadata_fields=None):
         prefix = "/mnt/user-data/outputs/"
         if not isinstance(report_path, str) or not report_path.startswith(prefix):
             raise ValueError("Report must be inside current outputs")
@@ -22,9 +22,11 @@ class PostWriteProtocolProjection:
             raise ValueError("Report belongs to another delegation")
         self.action_id, self.outputs, self.path = action_id, root, target
         self.report_path, self.expected_grade, self.trace = report_path, expected_grade, trace
+        self.write_tool_names = tuple(write_tool_names)
         self.receipt = None
         self.json_mode = json_mode
         self.retain_source_context = retain_source_context
+        self.required_metadata_fields = dict(required_metadata_fields or {})
 
     def project(self, request):
         if request.tools:
@@ -32,7 +34,7 @@ class PostWriteProtocolProjection:
         state = getattr(request, "state", None)
         full = state.get("messages", []) if isinstance(state, Mapping) else []
         for message in [*request.messages, *full]:
-            if not isinstance(message, ToolMessage) or message.name != "write_file" or getattr(message, "status", None) == "error" or not isinstance(message.content, str):
+            if not isinstance(message, ToolMessage) or message.name not in self.write_tool_names or getattr(message, "status", None) == "error" or not isinstance(message.content, str):
                 continue
             try:
                 value = json.loads(message.content)
@@ -59,6 +61,12 @@ class PostWriteProtocolProjection:
                 "实际created_paths、completion_status、evidence_level、evidence_gaps和data_limitations。"
                 "evidence_level逐字使用下列规则原值，不用本案风险强弱代替。只据真实报告判断完成情况，未完成委派任务保留partial和缺口，"
                 "报告内证据不足和数据局限应如实保留，文件存在不等于审核结论正确。后续步骤仍由Central自主决定。"
+                + (
+                    "artifact_metadata还必须包含下方required_metadata_fields中的专用字段，按字段说明及此前实际完成的判读/回执填写。"
+                    "不能将展示或召回自动视为语义判读，不得默认补成全量。未核范围如实披露；无依据时按真实状态交接，不省略必填字段。"
+                    if self.required_metadata_fields
+                    else ""
+                )
             ),
             name="audit_postwrite_protocol_scope",
         )
@@ -70,6 +78,7 @@ class PostWriteProtocolProjection:
                     "written_report_sha256": sha,
                     "required_literal_evidence_level": self.expected_grade,
                     "remaining_task": "Return the native stage result for the actually written HTML, without tools. No new risk assessment.",
+                    **({"required_metadata_fields": self.required_metadata_fields} if self.required_metadata_fields else {}),
                 },
                 ensure_ascii=False,
             ),

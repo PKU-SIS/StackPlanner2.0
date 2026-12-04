@@ -17,8 +17,13 @@ Gateway、ThreadState、Checkpoint、Artifact、Sandbox、Subagent 与 Web UI。
 
 > [!IMPORTANT]
 > This repository is a research and engineering fork built on DeerFlow 2.0. It
-> does not include deployment credentials, private experiment traces, or hosted
-> model keys. Configure providers locally through `.env` and `config.yaml`.
+> excludes project data, private experiment traces and hosted model keys.
+> The CollusionAudit branch contains one owner-authorized shared RAGFlow credential
+> in its handoff guide and sample env; configure model providers locally.
+
+## 围串标审核交接入口（CollusionAudit）
+
+见[完整中文交接手册](docs/COLLUSION_HANDOFF.md)：独立安装、显式PDF清单、每份PDF一个MinerU知识库、持久快照、可配置并发、逐规则HTML和完整轨迹/开销。当前围串标运行仅验证Qwen3.8-27B；所有角色关闭thinking，长期召回不调用模型，Central保留原生调度。仓库不附带任何已有项目原件、解析快照、结果或轨迹。
 
 ## Why SP2.0
 
@@ -1122,3 +1127,144 @@ distinguishes original-page observation from correlated text extraction order;
 brand claims require actual bid identity rather than shared technical prose.
 No native scheduling, model budget, JSON handling, originals or prior reports change.
 Regression: backend/tests/test_collusion_response_reference_v41.py.
+
+围串标报价附表兼容：支持“采购编号”与“项目编号”及编号换行，允许旧表省略价款形式标签；仍须明确人民币/元、通过主体与采购包一致性、逐行乘积和开标总额校验。显式单价、费率或其他价款形式不按总价处理。
+
+围串标HTML报告采用第三版七模块模板：问题摘要卡、横向证据表、解释核验矩阵、局限卡、建议清单及来源表；有招标时仅固定招标列，无招标时全部投标列滚动。无风险线索时省略摘要卡，不改变审核口径。
+
+### M07 local self-reference drift (2026-11-25)
+
+The opt-in general-quality M07 enrichment appends `subject_drift_findings` and
+`subject_drift_observations` without rewriting prior collections. It compares
+consecutive numbered prose across source pages and MinerU chunks for local A-B-A
+self-reference changes, accompanying terminal punctuation, and same-scope
+cross-bid alignment. Same-entity wording is not a changed legal subject or a
+collusion verdict; corresponding local public-source context must be checked.
+Rule inputs come from the runner `--rules` catalog (default `collusion_audit/rules.json`),
+with the actual rule and task saved in each attempt `input.json`. Independent
+addendum runs do not replace earlier reports or supply their conclusions.
+
+### Lossless shared prose in quality-mode audits (2026-11-25)
+
+M01's opt-in source-quality path preserves every pre-collapse accepted pair in
+`shared_passage_members`, including source quotes and pages. Representative
+candidates link to `member_offsets`; large-result navigation materializes all
+members. M01/M07 expose deduplicated, paired original sentence contexts in
+`shared_semantic_review_contexts`, with explicit bounded overview navigation.
+These are semantic review inputs, not computed error or collusion verdicts; no
+project-specific typo dictionary is used. Legacy comparison defaults are unchanged.
+
+### Uploaded review design and image reuse (2026-11-25)
+
+Collusion reports use the sanitized uploaded review layout with fixed chapter
+navigation, two-column overview, folded evidence, and one approved local
+interaction script. The validator accepts that script modulo formatting and
+keeps unrelated/external scripts invalid; it does not repair model output.
+M06 reuses decoded fingerprints only for the same page-independent PDF image
+object within one file; all page occurrences remain, with identical comparisons.
+
+
+围串标响应表配对与OCR边界
+
+启用围串标 general_quality 时，真实表头优先于偏离关键词推断列位置；M03/M04另返回保留原文和两端来源的 alignment_review_pairs，供原表核对，不将近似要求自动视为同一要求或风险。严格配对为零不能替代对这些候选的审查。KnowledgeStore.context 在此模式下交接补充表格OCR失败提示，主MinerU快照不做修补；原PDF仍供独立核验。
+
+适配层另外以 response_column_cautions 提示可能混入响应口吻或非标准序号的抽取记录，保留原单元格和索引供原件核对；不删除记录，也不将提示作为原文错误或风险判定。
+
+HTML输出协议只改最终报告文件名，不改知识库分页Markdown、SKILL.md或中间证据文件的真实路径。
+
+Local vLLM Qwen HTML runs retain streamed non-thinking Reporter delivery. The isolated local run enables exact current-tool fact references without shortening source bodies or choosing subsequent roles; it does not disable follow-up tools merely because a receipt exceeds a character threshold; cloud defaults stay unchanged.
+
+Local-only source transport additionally factors identical long strings inside a tool receipt. Every literal remains once in that same model request; exact expansion is regression-tested, records and provenance remain distinct, and no model output is repaired.
+
+Local vLLM continuous source windows use at most180,000 UTF-8 bytes with exact character cursors; candidate counts are not capped, remaining/oversized sources stay explicit and complete. This is local-only transfer sizing for the262144-token physical context.
+
+The isolated local run can select NativeToolVllmChatModel with explicit streaming instead of the legacy non-stream tool fallback. Native structured tool deltas and reasoning are preserved, without JSON repair. Reporter probes require actual completed stream records. Local input transport omits only recoverable navigation indexes and full-page enumeration metadata, while retaining literal evidence, counts, missing-page notices and source-file pointers; equal whole fields reference their existing complete packet values. Pure calculation handoffs carry receipts and paths rather than repeated long excerpts.
+
+Local Central control requests bound source-quality navigation to real counts, at most two unabridged examples and complete source paths; full source views remain unchanged for scoped analysts. Coverage/missing-page warnings stay, and Central remains responsible for every role and continuation choice. This opt-in control projection never judges risk or repairs output JSON.
+
+本机围串标HTML交付还支持显式复用已批准模板的固定内联CSS与离线脚本：模型保留两个资源标记并生成全部正文，项目内写文件工具只展开固定资源，不改审核内容、HTML标签或阶段JSON。其他配置默认保持原方式。
+
+本地兼容配置的记忆召回仅接收原生召回问题、完整规则、项目清单与当前任务记忆；省去取证/RAG操作及HTML撰写指导。该精简不改变记忆读写策略或思考模式，取证角色仍接收完整证据。
+
+本地围串标运行还会对实际同一请求中的委派事实、工具回执与实时事实说明做嵌套无损去重：完全相同的值只保留一次，其余位置用明确引用；变化的证据和规则不删减。每次投影都检查可完整还原，失败则保留原文。该项不修复模型输出JSON，也不改变原生调度。
+
+本地严格聊天模板的兼容层会将实际系统消息完整按序合并到唯一的开头系统消息，避免报告写入后的协议收尾被“System message must be at the beginning”拒绝；不提升文档或工具数据的指令权限，不改写模型输出。
+
+
+Central 资源参数优先级：围串标独立运行器启用 `--central-efficiency` 时仍默认480秒/8192 tokens；显式 `--central-retry-timeout` 和 `--central-retry-max-tokens` 各自覆盖相应默认值，不能被效率模式静默重置。原生 Central 一次受控重试、首轮时限、SDK重试和角色选择保持不变。本地慢速模型可单独延长后续决策的总等待时间；HTTP/SSE无分片等待保护仍独立生效。回归：`test_collusion_central_capacity_v28.py`。
+
+
+本地围串标 Reporter 读回已生成HTML时，默认关闭的局部输入兼容项可把逐字匹配当前批准模板的完整CSS/脚本替换为既有显式静态资源引用。仅处理本次输出目录HTML的实际 `read_file` 工具JSON文本，保留文件路径、页/偏移元数据、全部业务正文、表格与引文；要求展开后与原文完全相同。原件、知识库、部分读取、自定义样式、畸形工具JSON和其他角色均不改；磁盘报告和原始工具日志保留。写文件时沿用既有静态资源展开机制，不修复HTML标签、内容或阶段JSON。回归：`test_collusion_report_read_assets.py`。
+
+
+默认关闭的 `--literal-report-edits` 仅在显式HTML质量与流式交付模式启用：Reporter可自主选择 `revise_html(source_path,path,replacements)` 对本次输出旧HTML执行逐字替换并创建新版本，原文件不覆盖。每项替换由模型给出old_text/new_text/expected_count；不匹配或越界就失败且不写文件，不自动猜补、不改变未选正文，不修复HTML标签或阶段JSON。空替换列表可复制当前合法报告到新契约路径。只允许当前outputs的HTML；其他角色无该工具。显式CSS/脚本标记沿用批准静态资源展开。成功返回真实创建路径与SHA，由既有预算收尾、PostWrite输入投影和原生Artifact/HTML验收继续处理；不自动判通过，Central仍自主决定是否修订及角色。回归：`test_collusion_literal_report_edits.py`。
+
+
+本机围串标输入兼容模式在Coder/Researcher/Perception中也可复用已经用于Reporter的同请求委派JSON去重：只对实际当前action_id的任务帧使用 `$sp_same_request` 指向本JSON内已完整出现的相同值，要求展开后与原数据严格相等，完整规则、不同证据正文和来源身份不删减。原始消息保持不变；既有引用标记、损坏JSON及其他action直接跳过，不推测恢复。再基于实际压缩后的任务帧计算事实注释引用，避免悬空。默认关闭，仅本机实验兼容配置启用；不增工具读取限制、不修改原生调度或模型输出，不做JSON修复。回归：`test_collusion_scoped_frame_compaction.py`。
+
+
+本机围串标输入兼容模式还可无损投影通过 read_file/audit_read_complete/audit_read_result 直接读回的本次计算JSONL：仅接受绑定本次运行输出路径且带 verified_current_calculation_source 回执的数据，将可严格往返的JSON行显示为结构化记录，并以既有 `$sp_input_ref` 复用同一请求前面已完整出现的相同字段。保留不同引文、每端身份、全部字符、空白及截断尾行，文件SHA/偏移/续读位置不变；无法严格还原的行保留原文字面，不推测修补。工具实际返回、磁盘文件和原始日志不改；不增加读取限制，不强制角色或步骤，不修复模型输出JSON。默认关闭，仅本机实验的显式兼容模式启用。回归：`test_collusion_source_jsonl_projection.py`。
+
+
+本机围串标取证角色的可选压力精简只在既有无损处理后文本仍超过40万字符时启用：从原始请求重新投影，仅省略有真实持久化入口的较早计算快照内shared_semantic_review_contexts/common_reference_differences大型示例、索引及句子总览。保留集合真实总数、完整文件路径、规则、最新任务、已有阶段事实/反证、公共模板与历史合同来源记录、覆盖警告，以及所有本轮真实工具正文与图片；省略字段明确标注不代表零命中/未解析/已核验或排除。原始消息、文件、日志不改，可按需再读。默认关闭，局限于显式本机兼容模式的Coder/Researcher/Perception，不应用于Central/Reporter/记忆角色，不修复模型输出JSON、不指定下一角色。不明标记、无备份入口或未能减小请求时回退原输入。回归：test_collusion_priority_snapshots.py。
+
+
+围串标HTML写后收尾输入投影新增默认关闭的required_metadata_fields提示接口：只在模型生成前列明原生阶段artifact_metadata必须返回的字段及其含义，不填值、不推断判读完成、不修复输出。M06显式请求visual_reviewed_candidates、ocr_reviewed_candidates、candidate_page_count，保留此前真实来源上下文，要求以已完成语义判读与输入回执核对填写；仍由原有验收检查，无任何自动通过。报告正文和原文件不改，其他规则默认行为不变。回归：test_collusion_postwrite_metadata_requirements.py。
+
+
+计算JSONL原文字面投影额外启用有序映射身份检查：同内容但字段顺序不同的dict不能整块互相引用，只复用仍能保持原顺序的子值；展开后使用保序序列化再比较。解决dict相等忽略顺序导致JSONL原文字节排列变化的问题，证据值未改变，模型输出不修复。一般事实注释默认的语义引用行为不变。回归：test_collusion_source_jsonl_projection.py::test_jsonl_preserves_mapping_order_when_prior_equal_dict_uses_other_order。
+
+
+围串标独立运行器新增三个默认关闭选项：`--empty-memory-recall` 通过可信执行结果钩子直接返回空长期召回（保留原生动作和事件，无模型调用）；`--all-no-thinking` 在Central、子角色及辅助模型两种参数分支均禁用思考；`--html-format-only` 只验收当前真实HTML文件的完整性与可解析性，略过额外语义、技术标识、证据等级和覆盖metadata门。规则、原文、工具、原生角色/阶段选择、阶段JSON协议和日志仍保留；不补写/修复模型JSON或HTML。`SPReportReferenceContract.format_only` 与 `SPExecutionExtensions.subagent_result_override` 均为默认关闭的可信Python接口，外部动作不能启用。仅本轮围串标配置显式启用。回归：`test_collusion_fast_delivery.py`。
+
+仅HTML格式交付模式还关闭Reporter额外结构化阶段回复门：原生DR2适配器继续依据真实成功write_file/revise_html回执识别实际产物；不改写、补齐或伪造模型JSON。HTML不存在或格式不合格仍拒绝，取证角色仍要求完整阶段协议。用于避免已合格HTML因随后返回空JSON而再次委派。回归：test_collusion_fast_delivery.py。
+
+格式交付合同下，有真实成功文件写入回执时，后续缺少阶段文本不再被判为“无响应”；沿用原生文件产物恢复，模型原始空回复保持不变。无写入回执、错误文件、默认模式及取证角色仍维持原有检查。
+
+仅HTML格式模式在任务准备阶段将Reporter专属revise_html从其他角色的两份工具选择表示中移除，保留其余选择与未知工具的原生拒绝；该写入工具不再误列为只读执行能力，Reporter仍可自主使用。角色、步骤、原生权限执行与模型原始输出均不改变。回归：test_format_mode_role_allowlist_keeps_html_editing_reporter_only。
+
+上述仅HTML格式模式的角色写入工具投影同时将write_file从非Coder/Reporter的工具选择中移除；其余工具、委派角色与阶段保持原选择，未知工具仍由原生校验拒绝。
+
+通用围串标质量v2：代码事实general_quality_review保留合同封面溯源、原句语义复核、项目内竞争者简称语境及Decimal报价表。仅在显式general_quality开启时，报价报告增加确定性总价差/明确预算比例反馈；不自动修改HTML或JSON，不增加评审模型，不规定Central角色与步骤。新源码指纹使计算缓存失效，原件与MinerU快照不重建。测试：test_collusion_general_quality_v2.py、test_collusion_numeric_integrity_v2.py。
+
+合同溯源忽略目录点线页码行，并支持标题与甲乙方正文分块的合同封面。纯共同句提取缓存仅由实际提取算法和输入指纹决定；合同/名称/价格增强每次按完整工具源码指纹重算，不复用旧增强结论。
+
+Collusion general-quality model facts preserve complete shared sentences while combining repeated same-document source navigation into physical-page/channel sets. The immutable fact index and evidence collection retain exact evidence/chunk mappings; this projection does not mark semantic review as complete.
+
+General-quality-v2 retains canonical shared sentences and source identity in model facts while deferring large redundant navigation previews to their persisted full-collection paths. Counts, deferred scope and incomplete review are explicit; original fact indexes and collections remain complete. Native role decisions and final JSON parsing are unchanged.
+
+Collusion runs opt in to visible streaming snapshots under each attempt/model-streams. Visible text and native tool argument deltas are accumulated, redacted and atomically saved; interrupted calls keep partial snapshots without invented usage or JSON repair. Other AuditTrace callers default to capture disabled. Rule guidance distinguishes current delegation scope from the overall audit without prescribing roles or steps.
+
+M01 navigation supports mixed paired passages and single-document observations. Participant IDs derive from real candidate/evidence fields; nullable legacy entries are resolved in memory without rewriting the persisted index, and single-source observations are excluded from two-document-pair counts and pair filters. No business verdict or model JSON is repaired.
+
+本地围串标审核的委派上下文只携带已持久化计算的身份与路径；完整代码事实在同一模型请求中统一注入，减少长委派的重复正文。
+
+围串标通用质量补强新增：合同措辞比较保留封面身份到逐条交接；当前全文与公开普通词频生成的共同用词候选仅供核验，不自动判风险；view_image可用quote_hint定位并放大原PDF整行，小字字形仍由模型独立读图，文本映射或OCR不作为原图结论。无历史分析输入、无JSON修复，原生调度保持。
+
+通用质量模式现将当前委派范围及共同正文核验说明注入实际角色请求，避免基础指引被分支替换后丢失；默认未启用模式的要求保持隔离。
+
+本地围串标通用质量兼容模式进一步复用不同工具回执中逐字相同的长字符串，保留原始回执与可逆引用；并在输入末尾重申当前原生委派任务，避免长证据掩盖目标。不同事实、标点和数字不合并，Central仍自主调度，无输出JSON修复。
+
+本地通用质量模式的Central视图完整保留代码已选定的用词核验焦点、短原句和出处，避免再次按前两项抽样而漏交后面的真实疑点。候选仍不自动认定错字或风险，未开启该兼容项的模式保持原样。
+
+仅HTML格式交付模式在当前合同HTML已真实创建且可解析时，不再因created_paths同时附带无扩展名或Markdown路径而整体验收误报；原始路径声明和模型输出保留，附带非HTML路径仅列入诊断。没有当前合同HTML时不启用这项兼容；缺文件和坏HTML仍然拒绝，严格模式保持原有校验。
+
+围串标通用质量模式增加当前项目角色事实卡：只从当前招标前12页的明确采购人/代理字段及必要的持久化MinerU文本提取，附原句、页码与文档指纹，不从投标历史合同猜采购人。Central和子代理都收到角色来源，名称正确与插入句法异常分开判断；无招标或未提取时保留未知，不自动认定外部名称。默认关闭模式保持不变，角色和步骤仍由原生Central决定。
+
+
+围串标原件文字提取支持合法UTF-16代理对的标准解码；遇到孤立代理码元时，保留原始码点、页码和警告，以明确的未解码字符占位继续处理。占位符不是原文错字，须结合原图或独立OCR核验。原件和MinerU快照不修改，不涉及模型JSON修复。
+
+
+围串标显式HTML格式交付模式区分写文件前与写文件后的要求：避免重复取证不禁止创建当前契约报告，不能只确认收到而不写文件；只有真实写入后才进入简短收尾。原生Central仍自主选角色与步骤，文件验收与JSON协议保持原样。
+
+围串标本机输入兼容扩展：绑定本次计算路径且完整读取的 `.json` 也可显示为无损结构化值，严格保留字段顺序与全部证据，以样式、前后空白保证逐字还原；非标准排版、重复键、截断读取不转换。当前请求重复的完整工具值可用精确后向引用复用，但已被其他引用定位的工具根保留原结构，默认通用流程关闭。原文件、原始日志、偏移和来源不改，不修复模型输出或控制原生调度。回归：test_collusion_source_json_projection.py、既有 JSONL/精确引用/委派传输测试。
+
+报价工具通用兼容：明确标注折扣（%）的开标/明细表在项目、投标人、包号及两表折扣一致后，按百分数单独保留并输出M13百分点差异。金额总价校验不放松；参照单价×数量仅核验表内算术，不能推导实际报价总额。M14仅保留真实跨轮折扣观察并披露基数可比性待核；M15不将公共折扣计价基数升级为相同投标单价。完整原格、来源、声明单位保留，无项目硬编码。回归：test_collusion_discount_quotes.py、既有报价身份/金额/算术测试。
+
+M12通用PDF兼容：命名导航目标无法定位页码（None、负值或单个目标解析异常）时，保留原名、未知页号及具体失败类型，不猜测页码、不丢弃后续有效导航，也不令整条结构审核中断。汇总未定位数量并明确列为覆盖缺口，不作为零异常或同源证据。原PDF及原生调度不变。回归：test_collusion_null_pdf_destination.py。
+
+本机围串标交接提示细化（现有local_context_compat+general_quality显式模式内，默认关闭）：取证角色按原生阶段JSON交付新增判断，确认语不能替代阶段结果；合理排除项用类别、数量、依据和原件定位，不重复抄整段财务/审计、公版模板。独立新风险、反证与未决仍须完整保留，不以约800字目标删判断；完整规则、双端原文与原始工具结果不变，Reporter完整HTML预算不变，不增加JSON修复或控制Central选择。回归：test_collusion_compact_stage_handoff.py。
+
+围串标轻量质量修正：近同段交接保留已读的独立异常；合同/共同客户来源先核章节归属；连续编号的相邻报价续表保留双端来源并提供精确行和。只增强来源事实和审核提示，不改变原生调度、JSON处理或既有报告。
+
+M01候选证据预览现保留对应合同的原始甲乙方字段与来源页，避免把历史封面与后续条款分开判断；M13明确最大公约数不等于固定报价步长。来源字段不自动作风险结论，普通合同内容和真实异常都保留供原生智能体复核。

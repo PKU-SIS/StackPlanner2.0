@@ -8,7 +8,9 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 
 class BudgetClosingMiddleware(AgentMiddleware):
-    def __init__(self, trace=None, reserve_at=16, compact_results=False, report_path=None, close_repeated_reads=False, enforce_read_limits=True):
+    def __init__(self, trace=None, reserve_at=16, compact_results=False, report_path=None, close_repeated_reads=False, enforce_read_limits=True, context_reserve_chars=None, write_tool_names=("write_file",)):
+        self.write_tool_names = tuple(write_tool_names)
+        self.context_reserve_chars = context_reserve_chars
         self.enforce_read_limits = enforce_read_limits
         self.close_repeated_reads = close_repeated_reads
         self.report_path = report_path
@@ -23,7 +25,7 @@ class BudgetClosingMiddleware(AgentMiddleware):
             state = getattr(request, "state", None)
             full_messages = state.get("messages", []) if isinstance(state, Mapping) else []
             for message in [*request.messages, *full_messages]:
-                if not isinstance(message, ToolMessage) or message.name != "write_file" or getattr(message, "status", None) == "error" or not isinstance(message.content, str):
+                if not isinstance(message, ToolMessage) or message.name not in self.write_tool_names or getattr(message, "status", None) == "error" or not isinstance(message.content, str):
                     continue
                 try:
                     receipt = json.loads(message.content)
@@ -41,6 +43,28 @@ class BudgetClosingMiddleware(AgentMiddleware):
                         "该提示不验证报告内容、不自动标记通过、不修复JSON。"
                     ),
                     name="audit_report_created_notice",
+                )
+                return request.override(messages=[*request.messages, note], tools=[])
+        if self.context_reserve_chars is not None:
+            volume = 0
+            for message in request.messages:
+                if not isinstance(message, ToolMessage):
+                    continue
+                if isinstance(message.content, str):
+                    volume += len(message.content)
+                elif isinstance(message.content, list):
+                    volume += sum(len(block.get("text", "")) for block in message.content if isinstance(block, dict) and block.get("type") == "text")
+            if volume >= self.context_reserve_chars:
+                if self.trace:
+                    self.trace.event("collusion.local_context_reserve", tool_text_chars=volume, reserve_chars=self.context_reserve_chars, full_evidence_preserved=True, json_repair=False)
+                note = HumanMessage(
+                    content="".join(
+                        [
+                            "[本地模型上下文预留] 本次委派已取得较长的完整工具正文，现预留阶段回复空间，不再追加工具结果。请分析实际已收到的证据并返回真实原",
+                            "生阶段协议，未完成部分如实partial及列明缺口。原文、索引和全部候选持续保留；后续是否补查、角色与步骤仍由Central自主决",
+                            "定。",
+                        ]
+                    )
                 )
                 return request.override(messages=[*request.messages, note], tools=[])
         if not self.enforce_read_limits:

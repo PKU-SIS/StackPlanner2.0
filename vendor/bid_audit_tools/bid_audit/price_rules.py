@@ -66,20 +66,33 @@ def quote_lot_numbers(text):
 
 
 def quote_table(ctx, doc):
-    key = digest((doc["sha256"] + "quotes-v6").encode())
+    key = digest((doc["sha256"] + "quotes-v8-discount").encode())
     cache = ctx.cache / (key + ".quotes.json")
     if cache.exists():
         return json.loads(cache.read_text())
     raw = "\n".join(p["text"] for p in ctx.pages(doc))
     compact = norm(raw)
-    if doc["role"] == "quote_detail" and ("人民币/元" not in compact or "价款形式:总价" not in compact):
+    # Older platform forms omit the price-form label. An explicit non-total
+    # form is still rejected; accepted rows must later reconcile against the
+    # paired opening total, with unchanged currency and line arithmetic checks.
+    forms = re.findall(r"价款形式:(总价|单价|费率)", compact)
+    invalid_form = compact.count("价款形式:") != len(forms) or any(form != "总价" for form in forms)
+    if doc["role"] == "quote_detail" and ("人民币/元" not in compact or invalid_form):
         raise ValueError(f"{doc['id']}: CNY yuan total-price convention not verified")
-    projects = set(re.findall(r"项目编号[：:]\s*([.A-Za-z0-9_-]+)", raw))
+    # Normalize PDF line wraps inside identifiers, without selecting one of
+    # conflicting project/procurement labels or guessing a missing identity.
+    projects = set(re.findall(r"(?:项目编号|采购编号):([.A-Za-z0-9_-]+)", compact))
     bidders = set(re.findall(r"投标人名称[：:]\s*([^\n]+)", raw))
     lots = quote_lot_numbers(raw)
     if len(projects) != 1 or len(bidders) != 1 or len(lots) != 1:
         raise ValueError(f"{doc['id']}: ambiguous project/bidder/lot identity")
-    result = {"source_project_id": next(iter(projects)), "source_bidder": next(iter(bidders)).strip(), "source_lot": next(iter(lots)), "currency": "CNY", "rows": []}
+    result = {
+        "source_project_id": next(iter(projects)),
+        "source_bidder": next(iter(bidders)).strip(),
+        "source_lot": next(iter(lots)),
+        "currency": "CNY",
+        "rows": [],
+    }
     required = {"品目号", "单价", "数量", "总价"} if doc["role"] == "quote_detail" else set()
     with open_pdf(doc["_path"]) as pdf:
         active_headers = None
@@ -98,7 +111,7 @@ def quote_table(ctx, doc):
                         body = data
                     else:
                         continue
-                elif not any(x in headers for x in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)")):
+                elif not any(x in headers for x in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)", "折扣(%)")):
                     continue
                 if len(headers) != len(set(headers)):
                     raise ValueError("Duplicate quote headers")
@@ -106,7 +119,11 @@ def quote_table(ctx, doc):
                     if not any(norm(v) for v in row):
                         continue
                     cells = dict(zip(headers, row))
-                    if doc["role"] == "quote_detail" and norm(cells.get("品目号")) in ("", "合计", "总计"):
+                    if doc["role"] == "quote_detail" and norm(cells.get("品目号")) in (
+                        "",
+                        "合计",
+                        "总计",
+                    ):
                         if "合计" in "".join(norm(v) for v in row):
                             continue
                         if result["rows"] and not any(norm(cells.get(k)) for k in ("序号", "单价", "数量", "总价")):
@@ -117,7 +134,14 @@ def quote_table(ctx, doc):
                             previous.setdefault("continuations", []).append({"page": pn, "table_bbox": list(table.bbox), "row": ri})
                             continue
                         raise ValueError("Unidentified/continued detail row; explicit adapter required")
-                    result["rows"].append({"cells": cells, "page": pn, "table_bbox": list(table.bbox), "row": ri})
+                    result["rows"].append(
+                        {
+                            "cells": cells,
+                            "page": pn,
+                            "table_bbox": list(table.bbox),
+                            "row": ri,
+                        }
+                    )
             page.close()
     if not result["rows"]:
         raise ValueError(f"{doc['id']}: supported quote table not found")
@@ -126,6 +150,7 @@ def quote_table(ctx, doc):
 
 
 def quotes(ctx):
+    ctx._discount_quotes = []
     paired = defaultdict(dict)
     for d in ctx.documents("quote_detail", "quote_opening"):
         if d["_path"].suffix.lower() != ".pdf":
@@ -147,6 +172,14 @@ def quotes(ctx):
         if len(ot["rows"]) != 1:
             raise ValueError("Opening summary must contain exactly one lot row")
         oc = ot["rows"][0]["cells"]
+        if "折扣(%)" in oc:
+            from .discount_quotes import parse_discount_pair
+
+            if any(k in oc for k in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)")):
+                raise ValueError("Mixed discount and amount opening headers require explicit basis review")
+            ctx._discount_quotes.append(parse_discount_pair(ctx, d, o, dt, ot))
+            ctx.warnings.append("Explicit discount quote retained separately; reference base amounts are not actual monetary bids")
+            continue
         opening = money(next(v for k, v in oc.items() if k in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)")))
         items = []
         for r in dt["rows"]:
@@ -176,7 +209,14 @@ def quotes(ctx):
                     "unit_price_cents": unit,
                     "total_cents": total,
                     "unit_needs_review": unit_needs_review,
-                    "evidence": ctx.evidence(d, r["page"], table_bbox=r["table_bbox"], table_row=r["row"], cells=cells, continuations=r.get("continuations", [])),
+                    "evidence": ctx.evidence(
+                        d,
+                        r["page"],
+                        table_bbox=r["table_bbox"],
+                        table_row=r["row"],
+                        cells=cells,
+                        continuations=r.get("continuations", []),
+                    ),
                 }
             )
         if len({i["item_id"] for i in items}) != len(items):
@@ -196,13 +236,17 @@ def quotes(ctx):
                 "total_yuan": yuan(opening),
                 "items": items,
                 "opening_evidence": ctx.evidence(o, ot["rows"][0]["page"], table_bbox=ot["rows"][0]["table_bbox"]),
-                "validation": {"identities_match": True, "line_arithmetic_matches": True, "opening_total_matches": True},
+                "validation": {
+                    "identities_match": True,
+                    "line_arithmetic_matches": True,
+                    "opening_total_matches": True,
+                },
             }
         )
     return out
 
 
-def m13(ctx):
+def _amount_m13(ctx):
     rows = quotes(ctx)
     groups = defaultdict(list)
     results = []
@@ -219,7 +263,14 @@ def m13(ctx):
                 "lot": scope[1],
                 "statistics": metrics([r["total_cents"] for r in rr]),
                 "sorted_quotes": [{"bidder": r["bidder"], "total_yuan": r["total_yuan"]} for r in rr],
-                "pairwise_gaps": [{"bidder_a": a["bidder"], "bidder_b": b["bidder"], "gap_yuan": yuan(abs(a["total_cents"] - b["total_cents"]))} for a, b in combinations(rr, 2)],
+                "pairwise_gaps": [
+                    {
+                        "bidder_a": a["bidder"],
+                        "bidder_b": b["bidder"],
+                        "gap_yuan": yuan(abs(a["total_cents"] - b["total_cents"])),
+                    }
+                    for a, b in combinations(rr, 2)
+                ],
                 "evidence": [r["opening_evidence"] for r in rr],
             }
         )
@@ -236,7 +287,7 @@ def m13(ctx):
     )
 
 
-def m14(ctx):
+def _amount_m14(ctx):
     rows = quotes(ctx)
     index = defaultdict(list)
     findings = []
@@ -247,11 +298,21 @@ def m14(ctx):
         for a, b in combinations(sorted(rr, key=lambda r: r["round"]), 2):
             if a["round"] == b["round"]:
                 continue
-            sig = lambda r: sorted((i["item_id"], i["product"], i["model"], i["quantity"], i["unit"]) for i in r["items"])  # noqa: E731 - preserve the existing local key callable
+            sig = lambda r: sorted(  # noqa: E731 - preserve the existing local key callable
+                (i["item_id"], i["product"], i["model"], i["quantity"], i["unit"]) for i in r["items"]
+            )
             if sig(a) != sig(b):
-                incomparable.append({"bidder": a["bidder"], "rounds": [a["round"], b["round"]], "reason": "Product/model/quantity/unit changed"})
+                incomparable.append(
+                    {
+                        "bidder": a["bidder"],
+                        "rounds": [a["round"], b["round"]],
+                        "reason": "Product/model/quantity/unit changed",
+                    }
+                )
                 continue
-            rank = lambda x: 1 + sum(y["total_cents"] < x["total_cents"] for y in rows if (y["round"], y["lot"]) == (x["round"], x["lot"]))  # noqa: E731 - preserve the existing local key callable
+            rank = lambda x: (  # noqa: E731 - preserve the existing local key callable
+                1 + sum(y["total_cents"] < x["total_cents"] for y in rows if (y["round"], y["lot"]) == (x["round"], x["lot"]))
+            )
             delta = b["total_cents"] - a["total_cents"]
             findings.append(
                 {
@@ -270,7 +331,10 @@ def m14(ctx):
                 }
             )
     return outcome(
-        {"comparisons": len(findings), "unchanged_comparisons": sum(x["unchanged"] for x in findings)},
+        {
+            "comparisons": len(findings),
+            "unchanged_comparisons": sum(x["unchanged"] for x in findings),
+        },
         findings,
         incomparable=incomparable,
         records=rows,
@@ -282,12 +346,16 @@ def m14(ctx):
     )
 
 
-def m15(ctx):
+def _amount_m15(ctx):
     rows = quotes(ctx)
     findings = []
     na = []
     for a, b in combinations(rows, 2):
-        if (a["round"], a["lot"], a["source_project_id"]) != (b["round"], b["lot"], b["source_project_id"]):
+        if (a["round"], a["lot"], a["source_project_id"]) != (
+            b["round"],
+            b["lot"],
+            b["source_project_id"],
+        ):
             continue
         key = lambda i: (i.get("source_item_id", i["item_id"]), i["product"], i["unit"])  # noqa: E731 - preserve the existing local key callable
 
@@ -359,3 +427,21 @@ def m15(ctx):
             "All aligned prices equal describes only the compared item intersection, not an entire list with unmatched items.",
         ],
     )
+
+
+def m13(ctx):
+    from .discount_quotes import enrich_discount_results
+
+    return enrich_discount_results(ctx, "M13", _amount_m13(ctx))
+
+
+def m14(ctx):
+    from .discount_quotes import enrich_discount_results
+
+    return enrich_discount_results(ctx, "M14", _amount_m14(ctx))
+
+
+def m15(ctx):
+    from .discount_quotes import enrich_discount_results
+
+    return enrich_discount_results(ctx, "M15", _amount_m15(ctx))

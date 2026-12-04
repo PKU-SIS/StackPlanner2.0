@@ -171,7 +171,8 @@ class AuditTools:
         if not getattr(self, "resilient_delivery", False):
             return limit
         window = text[offset : offset + limit]
-        return len(window.encode("utf-8")[:512000].decode("utf-8", errors="ignore"))
+        byte_budget = 180000 if getattr(self, "local_context_compat", False) else 512000
+        return len(window.encode("utf-8")[:byte_budget].decode("utf-8", errors="ignore"))
 
     def register_rendered_image(self, metadata):
         self.rendered_images.setdefault(metadata["display_png_sha256"], set()).add((metadata["document_id"], metadata["physical_page"], metadata.get("image_name", "")))
@@ -363,6 +364,10 @@ class AuditTools:
                         self.fact_indexes[result["run_id"]] = index
                         result["fact_index_path"] = result["result_directory"] + "/facts-index.json"
                         result["code_facts"] = compact_facts(index)
+                        # The same complete panel is pinned in code_facts and
+                        # persists in the immutable raw calculation. Do not send
+                        # a second top-level copy to the model.
+                        result.pop("general_quality_review", None)
                         atomic(self.result_root(result["run_id"]) / "facts-index.json", index)
                     if self.rule_id == "M01" and len(json.dumps(packet, ensure_ascii=False)) > 80000:
                         from .full_results import unpack_complete_result
@@ -662,9 +667,14 @@ class AuditTools:
                 if not path.is_relative_to(self.outputs) or path.suffix.lower() not in ({".md", ".json", ".txt", ".html"} if self.report_format == "html" else {".md", ".json", ".txt"}):
                     raise ValueError("Invalid output artifact path")
                 path.parent.mkdir(parents=True, exist_ok=True)
+                rendered = content
+                if self.report_format == "html" and self.quality_controls and getattr(self, "local_context_compat", False) and path.suffix.lower() == ".html":
+                    from .template_assets import expand_assets
+
+                    rendered = expand_assets(content)
                 with path.open("x", encoding="utf-8") as stream:
-                    stream.write(content)
-                return {"created": file_path}
+                    stream.write(rendered)
+                return {"created": file_path, **({"explicit_static_assets_expanded": True} if rendered != content else {})}
 
             return await self.recorded("write_file", {"path": file_path, "content": content}, invoke)
 

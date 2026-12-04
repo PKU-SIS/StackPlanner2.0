@@ -18,7 +18,7 @@ import json
 import re
 import unicodedata
 
-VERSION = "m01-recall-2.0"
+VERSION = "m01-recall-2.1-lossless-members"
 MIN_EXACT = 24
 MIN_TEMPLATE = 12
 MIN_NEAR = 40
@@ -355,9 +355,10 @@ def candidate(a, b, sa, sb, method, minimum=MIN_EXACT):
     }
 
 
-def collapse_windows(rows):
+def collapse_windows(rows, *, preserve_members=False):
     """Union overlapping double-ended windows; preserve independent passages."""
     parent = list(range(len(rows)))
+    source_offsets = {id(row): i for i, row in enumerate(rows)}
     groups = defaultdict(list)
     for i, row in enumerate(rows):
         a, b = row["evidence"][:2]
@@ -404,6 +405,8 @@ def collapse_windows(rows):
             ),
         )
         best = dict(best)
+        if preserve_members:
+            best["member_offsets"] = [source_offsets[id(row)] for row in family]
         locations = []
         edits = Counter()
         edit_examples = {}
@@ -450,6 +453,7 @@ def compare_documents(
     *,
     minimum_exact_chars=MIN_EXACT,
     minimum_template_chars=MIN_TEMPLATE,
+    preserve_members=False,
 ):
     all_streams = [s for d in documents for s in streams(d)]
     template_streams = [s for d in templates for s in streams(d)]
@@ -599,7 +603,11 @@ def compare_documents(
             stats["contained_candidates_merged"] += 1
         else:
             accepted.append(row)
-    accepted = collapse_windows(accepted)
+    members = [dict(row) for row in accepted] if preserve_members else []
+    accepted = collapse_windows(accepted, preserve_members=preserve_members)
+    cluster_by_member = {offset: i for i, row in enumerate(accepted) for offset in row.get("member_offsets", [])}
+    for i, row in enumerate(members):
+        row.update(member_offset=i, cluster_offset=cluster_by_member[i], kind="shared_text_member_for_review", source_origin_status="not_verified_by_lexical_residual")
     coverage = [
         {
             "document_id": s.doc["id"],
@@ -615,6 +623,7 @@ def compare_documents(
     ]
     return {
         "findings": accepted,
+        **({"shared_passage_members": members} if preserve_members else {}),
         "template_exclusions": exclusions,
         "source_coverage": coverage,
         "metrics": {
@@ -753,6 +762,7 @@ def audit_m01(ctx, parsed_texts=None):
         minimum_template_chars=int(
             ctx.params.get("template_min_exact_chars", MIN_TEMPLATE)
         ),
+        preserve_members=any(value.get("source_view_version") for value in parsed_texts.values()),
     )
     data["metrics"]["text_source_fingerprint"] = hashlib.sha256(
         json.dumps(
@@ -771,6 +781,12 @@ def audit_m01(ctx, parsed_texts=None):
     data["metrics"]["candidate_counts_by_match_mode"] = dict(
         Counter(row["match_mode"] for row in data["findings"])
     )
+    if "shared_passage_members" in data:
+        from .shared_semantics import shared_sentence_contexts
+
+        data["shared_semantic_review_contexts"] = shared_sentence_contexts(data["shared_passage_members"])
+        data["metrics"]["preserved_member_count"] = len(data["shared_passage_members"])
+        data["metrics"]["shared_sentence_context_count"] = len(data["shared_semantic_review_contexts"])
     data["status"] = "ok"
     data["limitations"] = [
         "All results are lexical candidates, not risk verdicts. No project-specific words, pages, or prior model conclusions are inputs.",

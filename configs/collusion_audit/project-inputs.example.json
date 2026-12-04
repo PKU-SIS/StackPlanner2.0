@@ -1,0 +1,10 @@
+{
+  "project_id": "my-procurement-project",
+  "project_name": "请填写项目名称",
+  "documents": [
+    {"id": "d001", "source": "/path/to/招标文件.pdf", "role": "tender", "round": "1", "lot": "1"},
+    {"id": "d002", "source": "/path/to/甲公司投标书.pdf", "role": "bid", "bidder": "甲公司完整名称", "round": "1", "lot": "1"},
+    {"id": "d003", "source": "/path/to/乙公司投标书.pdf", "role": "bid", "bidder": "乙公司完整名称", "round": "1", "lot": "1"},
+    {"id": "d004", "source": "/path/to/丙公司投标书.pdf", "role": "bid", "bidder": "丙公司完整名称", "round": "1", "lot": "1"}
+  ]
+}

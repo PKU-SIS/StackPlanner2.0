@@ -1,5 +1,10 @@
+# Tested collusion runtime. Supply the model endpoint only in your local env file.
 config_version: 20
 log_level: info
+logging:
+  enhance:
+    enabled: false
+    format: text
 token_usage:
   enabled: true
 token_budget:
@@ -9,23 +14,37 @@ token_budget:
   max_output_tokens: null
   warn_threshold: 0.8
   hard_stop_threshold: 1.0
+max_recursion_limit: 1000
 models:
 - name: qwen3-8-27b
-  display_name: Qwen local OpenAI-compatible endpoint
-  use: deerflow.models.vllm_provider:VllmChatModel
+  display_name: Qwen3.8-27B native tools
+  use: app.experiments.collusion_audit.local_vllm:NativeToolVllmChatModel
   model: qwen3.8-27b
-  base_url: $DCC_MODEL_BASE_URL
   api_key: $DCC_MODEL_API_KEY
+  base_url: $DCC_MODEL_BASE_URL
+  timeout: 120.0
+  max_retries: 0
+  max_tokens: 8192
   supports_thinking: true
   supports_vision: true
+  supports_reasoning_effort: false
   when_thinking_enabled:
     extra_body:
-      chat_template_kwargs:
-        enable_thinking: true
-  when_thinking_disabled:
-    extra_body:
+      enable_thinking: false
       chat_template_kwargs:
         enable_thinking: false
+  when_thinking_disabled:
+    extra_body:
+      enable_thinking: false
+      chat_template_kwargs:
+        enable_thinking: false
+  streaming: true
+  stream_usage: true
+  stream_chunk_timeout: 480
+  extra_body:
+    enable_thinking: false
+    chat_template_kwargs:
+      enable_thinking: false
 tool_groups:
 - name: web
 - name: file:read
@@ -67,6 +86,8 @@ tools:
 - name: bash
   group: bash
   use: deerflow.sandbox.tools:bash_tool
+tool_search:
+  enabled: false
 tool_output:
   enabled: true
   externalize_min_chars: 12000
@@ -79,6 +100,30 @@ tool_output:
   exempt_tools:
   - read_file
   - read_file_tool
+suggestions:
+  enabled: true
+input_polish:
+  enabled: true
+  max_chars: 4000
+  model_name: null
+loop_detection:
+  enabled: true
+  warn_threshold: 3
+  hard_limit: 5
+  window_size: 20
+  max_tracked_threads: 100
+  tool_freq_warn: 30
+  tool_freq_hard_limit: 50
+read_before_write:
+  enabled: true
+safety_finish_reason:
+  enabled: true
+uploads:
+  max_files: 10
+  max_file_size: 52428800
+  max_total_size: 104857600
+  auto_convert_documents: false
+  pdf_converter: auto
 sandbox:
   use: deerflow.sandbox.local:LocalSandboxProvider
   allow_host_bash: false
@@ -88,8 +133,10 @@ sandbox:
   bash_command_timeout: 120
 skills:
   container_path: /mnt/skills
-title:
+skill_scan:
   enabled: true
+title:
+  enabled: false
   max_words: 6
   max_chars: 60
   model_name: null
@@ -110,13 +157,13 @@ summarization:
   - view
   - cat
 memory:
-  enabled: true
+  enabled: false
   storage_path: memory.json
   debounce_seconds: 30
   model_name: null
   max_facts: 100
   fact_confidence_threshold: 0.7
-  injection_enabled: true
+  injection_enabled: false
   max_injection_tokens: 2000
   token_counting: tiktoken
   guaranteed_categories:
@@ -128,3 +175,21 @@ memory:
   staleness_max_removals_per_cycle: 10
   staleness_protected_categories:
   - correction
+agents_api:
+  enabled: false
+skill_evolution:
+  enabled: false
+  moderation_model_name: null
+database:
+  backend: sqlite
+  sqlite_dir: .deer-flow/data
+run_events:
+  backend: memory
+  max_trace_content: 10240
+  track_token_usage: true
+scheduler:
+  enabled: false
+  poll_interval_seconds: 5
+  lease_seconds: 120
+  max_concurrent_runs: 3
+  min_once_delay_seconds: 60

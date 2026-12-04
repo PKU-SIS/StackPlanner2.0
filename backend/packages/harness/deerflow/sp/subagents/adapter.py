@@ -48,8 +48,11 @@ class SPReportReferenceContract:
     catalogs: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Host-owned validation format, never parsed from model/action metadata.
     content_type: str | None = None
+    format_only: bool = False
 
     def __post_init__(self):
+        if type(self.format_only) is not bool:
+            raise ValueError("format_only must be a trusted boolean")
         if self.content_type is not None and (not isinstance(self.content_type, str) or self.content_type not in {"text/plain", "text/markdown", "text/html"}):
             raise ValueError("Report validation content type must be a trusted supported MIME type")
         if not isinstance(self.required_literals, tuple) or any(not isinstance(t, str) or not t.strip() or len(t) > 512 for t in self.required_literals):

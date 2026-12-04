@@ -153,6 +153,17 @@ class KnowledgeStore:
             "read_file_root": "/knowledge/",
             "note": "One PDF per KB; use scoped tools, credentials stay server-side.",
         }
+        if self.general_quality:
+            for key, doc in value["documents"].items():
+                messages = str(self.index["documents"][key].get("progress_msg", ""))
+                if "PaddleOCR-VL table enhance skipped:" in messages or "PaddleOCR-VL table enhance failed" in messages:
+                    doc["parser_notices"] = [
+                        {
+                            "kind": "supplemental_table_ocr_incomplete",
+                            "message": "MinerU主解析可用，但补充表格OCR未完成。表格列、数值、错字或位置疑点须结合原PDF核验；未核实部分如实披露，不把有分块或已调用工具当作语义复核完成。",
+                        }
+                    ]
+            value["note"] += " Missing chunk page positions may reflect repeated text or merged chunks, not blank pages. Original PDFs and native text remain independent sources."
         if logical_ids_only:
             for key, doc in value["documents"].items():
                 if "document_id" in doc:

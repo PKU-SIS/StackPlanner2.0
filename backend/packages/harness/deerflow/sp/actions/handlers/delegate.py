@@ -1368,6 +1368,15 @@ def _apply_report_acceptance_checks(
 
     requirements = task.context_refs.get("report_requirements")
     contract = task.report_reference_contract
+    if contract is not None and contract.format_only:
+        result.artifact_metadata["quality_checks"] = {
+            "acceptance_scope": "html_format_only",
+            "created_path_ownership": {"discarded_paths": discarded_paths, "passed": bool(valid_paths) and not discarded_paths},
+        }
+        if not valid_paths or discarded_paths:
+            result.artifact_metadata["completion_status"] = "partial"
+            result.artifact_metadata.setdefault("evidence_gaps", []).append("Report requires an actual output file owned by the current action.")
+        return
     raw_tokens = list(contract.required_literals) if contract is not None else requirements.get("required_literal_tokens") if isinstance(requirements, Mapping) else None
     required = [str(value) for value in raw_tokens if isinstance(value, str) and value.strip()][:REPORTER_REQUIRED_LITERAL_MAX_ITEMS] if isinstance(raw_tokens, list) else []
     raw_adjustments = requirements.get("required_boundary_adjustments") if isinstance(requirements, Mapping) else None

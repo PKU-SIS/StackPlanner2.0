@@ -719,7 +719,8 @@ def normalize_dr2_subagent_result(result: Any, *, task: SPSubagentTask | None = 
             artifact_metadata["completion_status"] = "partial"
         if stop_reason and not artifact_metadata["evidence_gaps"]:
             artifact_metadata["evidence_gaps"] = [f"Subagent execution ended early: {stop_reason}"]
-        if not str(normalized_result or "").strip() or str(normalized_result).strip() == "No response generated":
+        file_receipt_satisfies_delivery = bool(task is not None and task.report_reference_contract is not None and task.report_reference_contract.format_only and recovered_created_paths)
+        if (not str(normalized_result or "").strip() or str(normalized_result).strip() == "No response generated") and not file_receipt_satisfies_delivery:
             if artifact_metadata["completion_status"] == "complete":
                 artifact_metadata["completion_status"] = "partial"
             if _NO_RESPONSE_GAP not in artifact_metadata["evidence_gaps"]:

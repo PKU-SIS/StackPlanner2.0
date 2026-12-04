@@ -193,10 +193,13 @@ def shared_passages(ctx):
     data = getattr(ctx, "_shared_passage_data", None)
     if data is not None:
         return data
+    # This cache is pure passage/sentence extraction. Material provenance and
+    # name/price enrichment run afterward under the full tool-code fingerprint.
     source = {
         "manifest": ctx.manifest,
         "derived": getattr(ctx, "derived_sources", {}),
         "algorithm": Path(__file__).with_name("m01_recall.py").read_text(),
+        "shared_sentence_view": Path(__file__).with_name("shared_semantics.py").read_text(),
     }
     key = digest(json.dumps(source, ensure_ascii=False, sort_keys=True).encode())
     target = ctx.cache / (key + ".shared-passages-v20.json")

@@ -29,6 +29,7 @@ def evidence_preview(row, evidence):
     sources = [evidence[r] for r in refs[:2] if r in evidence] or row.get("evidence", [])[:2]
     diffs = row.get("observed_edit_patterns", row.get("differences", []))
     return {
+        **{key: row[key] for key in ("source_identity_contexts", "source_identity_relation") if key in row},
         **({"selected_reference_comparison": row["selected_reference_comparison"]} if "selected_reference_comparison" in row else {}),
         "text_a": row.get("text_a", row.get("text", "")),
         "text_b": row.get("text_b", row.get("text", "")),
@@ -40,6 +41,27 @@ def evidence_preview(row, evidence):
         "total_difference_patterns": len(diffs),
         "sources": [{k: e.get(k) for k in ["evidence_id", "document_id", "bidder", "page", "physical_pages", "chunk_ids", "quote"]} for e in sources],
     }
+
+
+def candidate_document_ids(candidate, evidence):
+    explicit = [candidate.get("document_a"), candidate.get("document_b")]
+    actual = sorted({value for value in explicit if isinstance(value, str) and value})
+    if len(actual) == 2:
+        return explicit
+    values = [candidate.get("document_id"), *actual, *(row.get("document_id") for row in evidence)]
+    return sorted({value for value in values if isinstance(value, str) and value})
+
+
+def resolved_index_row(row, root):
+    participants = row.get("document_pair")
+    if isinstance(participants, list) and participants and all(isinstance(value, str) and value for value in participants):
+        return row
+    path = root / "m01_candidates" / (row["candidate_id"] + ".json")
+    record = json.loads(path.read_text()) if path.is_file() else {}
+    if record and record.get("candidate_id") != row["candidate_id"]:
+        raise ValueError("Candidate source identity does not match the index")
+    actual = candidate_document_ids(record.get("candidate", {}), record.get("evidence", []))
+    return {**row, "original_document_pair": participants, "document_pair": actual, "comparison_kind": "paired_passages" if len(actual) == 2 else "single_document_observation" if len(actual) == 1 else "unresolved_source_observation"}
 
 
 def materialize_candidates(root, virtual_root, packet, findings, evidence):
@@ -57,6 +79,8 @@ def materialize_candidates(root, virtual_root, packet, findings, evidence):
         cid = f"C{offset + 1:06d}"
         category, score = review_features(row)
         path = virtual_root + "/m01_candidates/" + cid + ".json"
+        sources = [by_id[r] for r in row.get("evidence_refs", []) if r in by_id]
+        documents = candidate_document_ids(row, sources)
         item = {
             "candidate_id": cid,
             "finding_offset": offset,
@@ -64,15 +88,40 @@ def materialize_candidates(root, virtual_root, packet, findings, evidence):
             "category_hint": category,
             "non_template_shared_chars": row.get("non_template_shared_chars"),
             "match_mode": row.get("match_mode"),
-            "document_pair": [row.get("document_a"), row.get("document_b")],
+            "document_pair": documents,
+            **({"comparison_kind": "single_document_observation" if len(documents) == 1 else "unresolved_source_observation"} if len(documents) != 2 else {}),
             "path": path,
         }
-        sources = [by_id[r] for r in row.get("evidence_refs", []) if r in by_id]
         atomic(directory / (cid + ".json"), {"candidate_id": cid, "category_hint": category, "note": "Category/priority is navigation, not source verification or a risk conclusion.", "evidence": sources, "candidate": row})
         index.append(item)
         categories[category].append(item)
         if len(previews) < 6:
             previews.append({**item, **evidence_preview(row, by_id)})
+    member_navigation = {}
+    if "shared_passage_members" in packet.get("collections", {}):
+        from bid_audit.shared_semantics import sentence_overview
+
+        from .full_results import unpack_complete_result
+
+        decoded = unpack_complete_result(packet)["collections"]
+        members = decoded["shared_passage_members"]
+        member_directory = root / "m01_members"
+        member_directory.mkdir(exist_ok=True)
+        member_index = []
+        for offset, member in enumerate(members):
+            sources = [by_id[e] for e in member.get("evidence_refs", []) if e in by_id]
+            filename = f"{offset:06d}.json"
+            atomic(member_directory / filename, {"member": member, "evidence": sources})
+            member_index.append({"member_offset": offset, "cluster_offset": member.get("cluster_offset"), "path": virtual_root + "/m01_members/" + filename, "document_pair": [member.get("document_a"), member.get("document_b")]})
+        atomic(member_directory / "index.json", {"member_count": len(members), "complete": True, "members": member_index})
+        member_navigation = {
+            "member_count": len(members),
+            "member_index_path": virtual_root + "/m01_members/index.json",
+            "member_collection_path": virtual_root + "/shared_passage_members.jsonl",
+            "shared_sentence_collection_path": virtual_root + "/shared_semantic_review_contexts.jsonl",
+            "shared_sentence_overview": sentence_overview(decoded.get("shared_semantic_review_contexts", [])),
+            "member_note": "Representative candidates retain member_offsets. Every member has full paired text, source quotes and its own file; merged members are overlapping observations, not independent risks.",
+        }
     atomic(
         directory / "index.json", {"audit_run_id": packet["summary"]["run_id"], "candidate_count": len(findings), "complete_candidate_index": True, "candidates": index, "category_counts": dict(Counter(i["category_hint"] for i in index))}
     )
@@ -82,6 +131,7 @@ def materialize_candidates(root, virtual_root, packet, findings, evidence):
         atomic(path, {"audit_run_id": packet["summary"]["run_id"], "category_hint": category, "total": len(items), "candidates": items})
         category_paths[category] = {"count": len(items), "path": virtual_root + "/m01_candidates/categories/" + category + ".json"}
     return {
+        **member_navigation,
         "candidate_count": len(findings),
         "preview_count": len(previews),
         "candidate_previews": previews,
@@ -152,7 +202,7 @@ def build_candidate_tool(adapter):
             root = adapter.result_root(run_id)
             rows = [json.loads((root / "m01_candidates" / (cid + ".json")).read_text()) for cid in candidate_ids]
             if getattr(adapter, "report_format", "markdown") == "html":
-                return bounded_html_candidates(run_id, rows, **({"byte_budget": 512000} if getattr(adapter, "resilient_delivery", False) else {}))
+                return bounded_html_candidates(run_id, rows, **({"byte_budget": 180000 if getattr(adapter, "local_context_compat", False) else 512000} if getattr(adapter, "resilient_delivery", False) else {}))
             return {"audit_run_id": run_id, "candidates": rows}
 
         return await adapter.recorded("audit_m01_candidates", {"run_id": run_id, "candidate_ids": candidate_ids}, invoke)
@@ -184,7 +234,7 @@ def build_candidate_index_tool(adapter):
             source = json.loads((adapter.result_root(run_id) / "m01_candidates/index.json").read_text())
             if source["audit_run_id"] != run_id:
                 raise ValueError("Index must belong to the registered current calculation")
-            rows = source["candidates"]
+            rows = [resolved_index_row(row, adapter.result_root(run_id)) for row in source["candidates"]]
             known_ids = {value for row in rows for value in row["document_pair"]}
             if pair_ids is not None and not set(pair_ids) <= known_ids:
                 raise ValueError("Use two actual current index document IDs, separated by |")
@@ -210,8 +260,10 @@ def build_candidate_index_tool(adapter):
                 "navigation_only": True,
                 "full_passages_delivered": False,
                 "candidate_count_all": len(rows),
-                "document_pair_count_all": len(pairs),
-                "document_pairs": [group for key, group in pairs.items() if pair_ids is None or set(key) == set(pair_ids)],
+                "document_pair_count_all": sum(len(key) == 2 for key in pairs),
+                "single_document_observation_count": sum(group["candidate_count"] for key, group in pairs.items() if len(key) == 1),
+                "unresolved_source_observation_count": sum(group["candidate_count"] for key, group in pairs.items() if not key),
+                "document_pairs": [group for key, group in pairs.items() if len(key) == 2 and (pair_ids is None or set(key) == set(pair_ids))],
                 "filters": {"document_pair": pair_ids, "category_hint": category_hint, "match_mode": match_mode},
                 "matching_candidate_count": len(filtered),
                 "offset": offset,
@@ -219,7 +271,8 @@ def build_candidate_index_tool(adapter):
                 "candidates": [],
                 "next_offset": offset if offset < len(filtered) else None,
                 "note": (
-                    "Exact original index rows; shared_chars ordering is optional navigation, not risk scoring. "
+                    "Index metadata and actual source locations; legacy null participants are resolved only from stored source evidence and preserved in original_document_pair. "
+                    "Single-source observations are not paired passage matches. shared_chars ordering is navigation, not risk scoring. "
                     "Source locations come from actual paired evidence; missing locations are unavailable, not unread or absent evidence. "
                     "Index lookup is not full passage delivery or semantic review. "
                     "All original candidates and evidence remain readable; no judgement or filtering of underlying facts."

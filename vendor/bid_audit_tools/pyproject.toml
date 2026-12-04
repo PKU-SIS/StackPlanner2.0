@@ -17,3 +17,6 @@ bid-audit = "bid_audit.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["bid_audit*"]
+
+[tool.setuptools.package-data]
+bid_audit = ["resources/*.txt"]

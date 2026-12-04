@@ -1,0 +1,1 @@
+General Chinese word-frequency dictionary from jieba 0.42.1. Author: Sun Junyi. Source: https://github.com/fxsjy/jieba ; MIT license. This is a public language vocabulary, not an audit-error list or project history.

@@ -47,6 +47,11 @@ def code_fingerprint():
     for p in sorted(Path(__file__).parent.glob("*.py")):
         h.update(p.name.encode())
         h.update(p.read_bytes())
+    resources = Path(__file__).parent / "resources"
+    for p in sorted(resources.glob("*")):
+        if p.is_file():
+            h.update(p.name.encode())
+            h.update(p.read_bytes())
     return h.hexdigest()
 
 
@@ -98,7 +103,13 @@ def run_rule(
         elif rule_id == "M01":
             from .m01_recall import audit_m01
 
-            data = audit_m01(ctx, parsed_texts)
+            if any(value.get("source_view_version") for value in (parsed_texts or {}).values()):
+                from .structured_text import attach, shared_passages
+
+                attach(ctx, parsed_texts)
+                data = shared_passages(ctx)
+            else:
+                data = audit_m01(ctx, parsed_texts)
         elif parsed_texts is not None:
             from .enhanced_rules import run as run_enhanced
             from .structured_text import attach
@@ -110,6 +121,9 @@ def run_rule(
         from .source_quality import enrich
 
         data = enrich(ctx, rule_id, data, parsed_texts)
+        from .quality_signals import enrich as quality_enrich
+
+        data = quality_enrich(ctx, rule_id, data)
         warnings = sorted(set(ctx.warnings))
         if warnings and data["status"] == "ok":
             data["status"] = "partial"

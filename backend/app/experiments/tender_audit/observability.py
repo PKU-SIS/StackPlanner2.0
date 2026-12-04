@@ -35,7 +35,7 @@ class AuditTrace(BaseCallbackHandler):
 
     run_inline = True
 
-    def __init__(self, directory: Path, *, secrets: tuple[str, ...] = ()):
+    def __init__(self, directory: Path, *, secrets: tuple[str, ...] = (), capture_visible_stream: bool = False):
         self.directory = directory
         directory.mkdir(parents=True, exist_ok=True)
         self.secrets = tuple(value for value in secrets if value)
@@ -45,6 +45,8 @@ class AuditTrace(BaseCallbackHandler):
         self.model_records: list[dict] = []
         self.tool_records: list[dict] = []
         self.last_progress = time.monotonic()
+        self.capture_visible_stream = capture_visible_stream
+        self.visible_streams = {}
 
     def safe(self, value: Any) -> Any:
         if isinstance(value, BaseMessage):
@@ -127,12 +129,59 @@ class AuditTrace(BaseCallbackHandler):
             )
         self.event("model.started", call_id=rid, agent=self.caller(tags))
 
+    def _write_visible_stream(self, rid, record, status="streaming", *, force=False):
+        if not self.capture_visible_stream or rid not in self.visible_streams:
+            return
+        stream = self.visible_streams[rid]
+        if not force and time.monotonic() - stream["last_write"] < 1:
+            return
+        name = re.sub(r"[^A-Za-z0-9_-]", "_", rid)
+        relative = "model-streams/" + name + ".json"
+        target = self.directory / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        body = self.safe(
+            {
+                "call_id": rid,
+                "agent": record.get("agent"),
+                "status": status,
+                "updated_at": datetime.now(UTC).isoformat(),
+                "content": stream["content"],
+                "tool_calls": stream["tool_calls"],
+                "visible_content_chars": len(stream["content"]),
+                "native_tool_argument_chars": sum(len(t.get("arguments", "")) for t in stream["tool_calls"].values()),
+                "note": "Only visible content and native argument deltas; incomplete arguments are not parsed or repaired. Provider-private reasoning is excluded.",
+            }
+        )
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(target)
+        stream["last_write"] = time.monotonic()
+        record["visible_stream_path"] = relative
+        record["visible_content_chars"] = body["visible_content_chars"]
+        record["native_tool_argument_chars"] = body["native_tool_argument_chars"]
+
     def on_llm_new_token(self, token, *, run_id, **kwargs):
         self.last_progress = time.monotonic()
         with self.lock:
             record = self.pending.get(str(run_id))
             if record is not None and record["first_token_ms"] is None:
                 record["first_token_ms"] = round((time.monotonic() - record["started_perf"]) * 1000, 3)
+            if record is not None and self.capture_visible_stream:
+                rid = str(run_id)
+                stream = self.visible_streams.setdefault(rid, {"content": "", "tool_calls": {}, "last_write": 0})
+                chunk = kwargs.get("chunk")
+                message = getattr(chunk, "message", chunk)
+                content = getattr(message, "content", token if isinstance(token, str) else "")
+                if isinstance(content, str):
+                    stream["content"] += content
+                elif isinstance(content, list):
+                    stream["content"] += "".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text")
+                for delta in getattr(message, "tool_call_chunks", []) or []:
+                    key = str(delta.get("index", 0))
+                    tool = stream["tool_calls"].setdefault(key, {"name": "", "arguments": ""})
+                    tool["name"] += delta.get("name") or ""
+                    tool["arguments"] += delta.get("args") or ""
+                self._write_visible_stream(rid, record)
 
     def _finish(
         self,
@@ -188,6 +237,8 @@ class AuditTrace(BaseCallbackHandler):
                         }
             record["outputs"] = outputs
             record["usage"] = usage or None
+            self._write_visible_stream(rid, record, record["status"], force=True)
+            self.visible_streams.pop(rid, None)
             self.model_records.append(record)
             self.append("model_calls.jsonl", record)
             self.event(

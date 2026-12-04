@@ -12,9 +12,15 @@ def edit_patterns(passages):
     groups = defaultdict(dict)
     for pair in passages:
         a, b = pair["text_a"], pair["text_b"]
-        for tag, i, j, k, z in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        for tag, i, j, k, z in SequenceMatcher(
+            None, a, b, autojunk=False
+        ).get_opcodes():
             before, after = a[i:j], b[k:z]
-            if tag != "replace" or not 1 <= len(before) <= 16 or not 1 <= len(after) <= 16:
+            if (
+                tag != "replace"
+                or not 1 <= len(before) <= 16
+                or not 1 <= len(after) <= 16
+            ):
                 continue
             if not re.search("[\u4e00-\u9fff]", before + after):
                 continue
@@ -46,7 +52,9 @@ def edit_patterns(passages):
         )
         result.append(
             {
-                "kind": "stable_cross_document_replacement" if len(items) >= 2 else "single_replacement_for_review",
+                "kind": "stable_cross_document_replacement"
+                if len(items) >= 2
+                else "single_replacement_for_review",
                 "document_a": da,
                 "document_b": db,
                 "before": before,
@@ -82,6 +90,23 @@ def paired_anomalies(passages):
         aa = {m.group(): m for m in REPEATED.finditer(a)}
         bb = {m.group(): m for m in REPEATED.finditer(b)}
         for token in aa.keys() | bb.keys():
+            from .quality_signals import repeated_literal
+
+            endpoints = pair.get("evidence", [])
+            literal = {
+                e.get("document_id"): e["quote"] for e in endpoints if e.get("quote")
+            }
+            # Retain legitimate single-side observations, but do not invent
+            # repeats by deleting punctuation from the literal endpoints.
+            for matches, doc in [(aa, pair["document_a"]), (bb, pair["document_b"])]:
+                if (
+                    token in matches
+                    and doc in literal
+                    and not repeated_literal(literal[doc], token)
+                ):
+                    matches.pop(token)
+            if token not in aa and token not in bb:
+                continue
             shared = token in aa and token in bb
             identity = (pair["document_a"], pair["document_b"], token, shared)
             if identity in seen:
@@ -89,7 +114,9 @@ def paired_anomalies(passages):
             seen.add(identity)
             result.append(
                 {
-                    "kind": "shared_error_hypothesis" if shared else "single_side_edit_artifact_for_review",
+                    "kind": "shared_error_hypothesis"
+                    if shared
+                    else "single_side_edit_artifact_for_review",
                     "pattern": token,
                     "same_error_on_both_sides": shared,
                     "text_a": a,
@@ -97,7 +124,9 @@ def paired_anomalies(passages):
                     "document_a": pair["document_a"],
                     "document_b": pair["document_b"],
                     "evidence": pair.get("evidence", []),
-                    "non_template_shared_chars": pair.get("non_template_shared_chars", 0),
+                    "non_template_shared_chars": pair.get(
+                        "non_template_shared_chars", 0
+                    ),
                     "review_note": "Repeated character groups can be grammatical, quoted, OCR-produced or template-origin; review is required. A single-sided artifact is not a cross-bidder common error.",
                 }
             )
@@ -113,9 +142,16 @@ def requirement_edit_patterns(ctx):
         if alignment_flags(row["requirement"], row["response"]):
             continue
         a, b = norm(row["requirement"]), norm(row["response"])
-        for tag, i, j, k, z in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        for tag, i, j, k, z in SequenceMatcher(
+            None, a, b, autojunk=False
+        ).get_opcodes():
             before, after = a[i:j], b[k:z]
-            if tag == "replace" and 1 <= len(before) <= 16 and 1 <= len(after) <= 16 and re.search("[\u4e00-\u9fff]", before + after):
+            if (
+                tag == "replace"
+                and 1 <= len(before) <= 16
+                and 1 <= len(after) <= 16
+                and re.search("[\u4e00-\u9fff]", before + after)
+            ):
                 groups[(before, after)].append(row)
     result = []
     for (before, after), rows in groups.items():
@@ -127,8 +163,20 @@ def requirement_edit_patterns(ctx):
                 "before": before,
                 "after": after,
                 "occurrence_count": len(rows),
-                "public_source_match": all(any(norm(r["requirement"]) in t for t in templates[(r["round"], r["lot"])]) for r in rows),
-                "requirement_reference_verified": all(any(norm(r["requirement"]) in t for t in templates[(r["round"], r["lot"])]) for r in rows),
+                "public_source_match": all(
+                    any(
+                        norm(r["requirement"]) in t
+                        for t in templates[(r["round"], r["lot"])]
+                    )
+                    for r in rows
+                ),
+                "requirement_reference_verified": all(
+                    any(
+                        norm(r["requirement"]) in t
+                        for t in templates[(r["round"], r["lot"])]
+                    )
+                    for r in rows
+                ),
                 "contexts": [
                     {
                         "document_id": r["document_id"],
@@ -159,7 +207,9 @@ def m02(ctx):
         {
             "paired_passages_examined": len(data["findings"]),
             "stable_replacement_groups": len(stable),
-            "single_replacement_groups": sum(r["occurrence_count"] < 2 for r in patterns),
+            "single_replacement_groups": sum(
+                r["occurrence_count"] < 2 for r in patterns
+            ),
             "requirement_reference_groups": len(reference_edits),
             "template_exclusions": len(data.get("template_exclusions", [])),
         },
@@ -167,14 +217,17 @@ def m02(ctx):
         status="partial",
         single_edit_candidates=[r for r in patterns if r["occurrence_count"] < 2],
         edit_artifacts=paired_anomalies(data["findings"]),
-        limitations=["No fixed actor-word lexicon limits discovery. Contexts can overlap and do not establish independent document authorship. Repeated normal pronouns alone are weak evidence."],
+        limitations=[
+            "No fixed actor-word lexicon limits discovery. Contexts can overlap and do not establish independent document authorship. Repeated normal pronouns alone are weak evidence."
+        ],
     )
 
 
 def m07(ctx):
     from .enhanced_tables import align_rows, response_rows
 
-    passages = shared_passages(ctx)["findings"]
+    recall = shared_passages(ctx)
+    passages = recall["findings"]
     findings = paired_anomalies(passages)
     patterns = edit_patterns(passages)
     rows = response_rows(ctx)
@@ -183,7 +236,9 @@ def m07(ctx):
     for (rnd, lot, section, rkey), rr in index.items():
         for row in rr:
             a, b = norm(row["requirement"]), norm(row["response"])
-            for tag, i, j, k, z in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            for tag, i, j, k, z in SequenceMatcher(
+                None, a, b, autojunk=False
+            ).get_opcodes():
                 if tag == "equal" or max(j - i, z - k) > 30:
                     continue
                 changes[(rnd, lot, section, rkey, tag, a[i:j], b[k:z])].append(row)
@@ -217,14 +272,31 @@ def m07(ctx):
         {
             "paired_passages_examined": len(passages),
             "response_rows_examined": len(rows),
-            "shared_error_hypotheses": sum(r["kind"] == "shared_error_hypothesis" for r in findings),
-            "single_side_edit_artifacts": sum(r["kind"] == "single_side_edit_artifact_for_review" for r in findings),
-            "stable_replacement_groups": sum(r["occurrence_count"] >= 2 for r in patterns),
+            "shared_error_hypotheses": sum(
+                r["kind"] == "shared_error_hypothesis" for r in findings
+            ),
+            "single_side_edit_artifacts": sum(
+                r["kind"] == "single_side_edit_artifact_for_review" for r in findings
+            ),
+            "stable_replacement_groups": sum(
+                r["occurrence_count"] >= 2 for r in patterns
+            ),
         },
         findings,
         status="partial",
         replacement_contexts=[r for r in patterns if r["occurrence_count"] >= 2],
-        limitations=["Single-side mechanical-edit artifacts are disclosed for comparison, never promoted to joint error. Spelling/grammar and OCR validation remain model work; no project-specific error dictionary is used."],
+        **(
+            {
+                "shared_semantic_review_contexts": recall[
+                    "shared_semantic_review_contexts"
+                ]
+            }
+            if "shared_semantic_review_contexts" in recall
+            else {}
+        ),
+        limitations=[
+            "Single-side mechanical-edit artifacts are disclosed for comparison, never promoted to joint error. Spelling/grammar and OCR validation remain model work; no project-specific error dictionary is used."
+        ],
     )
 
 
@@ -246,8 +318,19 @@ def m08(ctx):
     template_sources = defaultdict(list)
     for td in ctx.documents("tender", "public_template"):
         for tb in punctuation_units(td, blocks(ctx, td)):
-            template_sources[(td["round"], td["lot"])].append((td, tb, norm(tb["text"])))
-    anomaly = re.compile(r"[，,；;：:。]{2,}|[.．]{5,}|…{3,}|[（(]{2,}|[）)]{2,}")
+            template_sources[(td["round"], td["lot"])].append(
+                (td, tb, norm(tb["text"]))
+            )
+    # Candidate patterns operate on original visible units, before normalization.
+    # A sentence end followed by a closer and another separator can be anomalous
+    # even when the brackets balance. Keep ordinary "text（note），" / "text（note）。"
+    # and ordinary list markers intact. Horizontal OCR gaps may occur inside a
+    # sequence; never join lines, cells or chunks to manufacture adjacency.
+    anomaly = re.compile(
+        r"[。.!！？?][ \t\u3000]*[）)\]］】｝}]+[ \t\u3000]*[，,；;：:、]"
+        r"|[.．][ \t\u3000]*[、，,；;：:]|[、，,；;：:][ \t\u3000]*[.．]"
+        r"|[，,；;：:。、]{2,}|[.．]{5,}|…{3,}|[（(]{2,}|[）)]{2,}"
+    )
     seen = set()
     for doc in ctx.documents("bid"):
         for block in punctuation_units(doc, blocks(ctx, doc)):
@@ -257,10 +340,16 @@ def m08(ctx):
                 context = text[max(0, m.start() - 35) : m.end() + 35]
                 if re.fullmatch(r"[.． …]+", m.group()):
                     line_suffix = text[m.end() :].split("\n", 1)[0]
-                    toc_lines = re.findall(r"[^\n]*[.．]{5,}\s*\d+(?:[-–]\d+)?\s*(?:页)?\s*(?:\n|$)", text)
-                    if len(toc_lines) >= 2 and re.fullmatch(r"\s*\d+(?:[-–]\d+)?\s*(?:页)?\s*", line_suffix):
+                    toc_lines = re.findall(
+                        r"[^\n]*[.．]{5,}\s*\d+(?:[-–]\d+)?\s*(?:页)?\s*(?:\n|$)", text
+                    )
+                    if len(toc_lines) >= 2 and re.fullmatch(
+                        r"\s*\d+(?:[-–]\d+)?\s*(?:页)?\s*", line_suffix
+                    ):
                         continue
-                if re.fullmatch(r"[.． …]+", m.group()) and (re.search(r"\d+$", context.rstrip()) or "目录" in text):
+                if re.fullmatch(r"[.． …]+", m.group()) and (
+                    re.search(r"\d+$", context.rstrip()) or "目录" in text
+                ):
                     continue
                 local = text[max(0, m.start() - 14) : m.end() + 14]
                 ref = evidence(
@@ -271,15 +360,30 @@ def m08(ctx):
                     extraction="punctuation_context",
                     punctuation=norm(m.group()),
                     original_punctuation=m.group(),
+                    punctuation_offset=m.start(),
                     source_segmentation=block["source_segmentation"],
                     source_unit_locator=block.get("source_unit_locator"),
                 )
-                identity = (doc["id"], tuple(block["physical_pages"]), norm(context))
+                # Different sequences can share the same short source context.
+                # Keep both, including repeated matches at distinct positions.
+                identity = (
+                    doc["id"],
+                    tuple(block["physical_pages"]),
+                    norm(context),
+                    norm(m.group()),
+                    min(m.start(), 35),
+                )
                 if identity in seen:
                     continue
                 seen.add(identity)
                 matched = next(
-                    ((td, tb) for td, tb, normalized in template_sources[(doc["round"], doc["lot"])] if norm(local) in normalized),
+                    (
+                        (td, tb)
+                        for td, tb, normalized in template_sources[
+                            (doc["round"], doc["lot"])
+                        ]
+                        if norm(local) in normalized
+                    ),
                     None,
                 )
                 if matched is not None:
@@ -347,7 +451,10 @@ def m08(ctx):
                         "kind": "shared_punctuation_context",
                         "punctuation": scope[2],
                         "context": group[0]["context"],
-                        "contexts": [{"document_id": r["document_id"], "text": r["context"]} for r in group],
+                        "contexts": [
+                            {"document_id": r["document_id"], "text": r["context"]}
+                            for r in group
+                        ],
                         "evidence": [e for r in group for e in r["evidence"]],
                     }
                 )
@@ -355,6 +462,13 @@ def m08(ctx):
         {
             "template_contexts_excluded": len(excluded),
             "punctuation_input_basis": "original visible units; no artificial HTML/table separators",
+            "punctuation_pattern_version": "mixed-punctuation-v42",
+            "mixed_punctuation_scope": (
+                "Sentence end before a closing bracket and comma/semicolon/colon/list separator; "
+                "dot plus list/sentence separator (both orders, full/half width); "
+                "adjacent separators including enumeration commas. Original horizontal gaps retained. "
+                "Pattern matches are review candidates, not verified paper errors or risk verdicts."
+            ),
             "synthetic_table_separators_used": False,
             "source_units_examined": dict(source_units),
             "shared_contexts": len(findings),
@@ -399,8 +513,15 @@ def m05(ctx):
             if "目录" in text[:80] and len(present) > 2:
                 continue
             found.update(present)
-            markers = re.findall(r"(?:暂无|不适用|不涉及|无此项|无相关|无此类)|[/／]{2,}|[_＿]{3,}", text)
-            table_rows = [t["rows"] for t in html_tables(block["raw"], warnings=getattr(ctx, "warnings", None))]
+            markers = re.findall(
+                r"(?:暂无|不适用|不涉及|无此项|无相关|无此类)|[/／]{2,}|[_＿]{3,}", text
+            )
+            table_rows = [
+                t["rows"]
+                for t in html_tables(
+                    block["raw"], warnings=getattr(ctx, "warnings", None)
+                )
+            ]
             ident = (
                 doc["id"],
                 tuple(block["physical_pages"]),
@@ -410,21 +531,29 @@ def m05(ctx):
             if ident in seen:
                 continue
             seen.add(ident)
-            refs = [evidence(ctx, doc, block, block["text"], extraction="policy_form_source")]
+            refs = [
+                evidence(
+                    ctx, doc, block, block["text"], extraction="policy_form_source"
+                )
+            ]
             row = {
                 "kind": "policy_form_observation",
                 "document_id": doc["id"],
                 "form_titles": present,
                 "default_markers": markers,
                 "table_rows": table_rows,
-                "blank_cell_count": sum(not norm(c) for table in table_rows for rr in table for c in rr),
+                "blank_cell_count": sum(
+                    not norm(c) for table in table_rows for rr in table for c in rr
+                ),
                 "evidence": refs,
                 "form_body_status": "candidate_body_not_verified",
                 "review_note": "Title/blank/default similarity may be a mandatory or public form; verify optional filling space and source before treating as a clue.",
             }
             forms.append(row)
             if markers:
-                index[(doc["round"], doc["lot"], tuple(present), tuple(markers))].append({**row, "bidder": doc["bidder"]})
+                index[
+                    (doc["round"], doc["lot"], tuple(present), tuple(markers))
+                ].append({**row, "bidder": doc["bidder"]})
         coverage.append(
             {
                 "document_id": doc["id"],
@@ -437,7 +566,10 @@ def m05(ctx):
             "kind": "policy_default_pattern",
             "form_titles": list(k[2]),
             "ordered_default_markers": list(k[3]),
-            "comparisons": [{x: r[x] for x in ["document_id", "blank_cell_count", "table_rows"]} for r in rr],
+            "comparisons": [
+                {x: r[x] for x in ["document_id", "blank_cell_count", "table_rows"]}
+                for r in rr
+            ],
             "evidence": [e for r in rr for e in r["evidence"]],
         }
         for k, rr in index.items()
@@ -448,7 +580,9 @@ def m05(ctx):
         findings,
         status="partial",
         form_observations=forms,
-        limitations=["Full original form candidates, cell blanks and ordered defaults are exposed. A matching form title or platform default is not abnormal filling; missing titles do not prove absence."],
+        limitations=[
+            "Full original form candidates, cell blanks and ordered defaults are exposed. A matching form title or platform default is not abnormal filling; missing titles do not prove absence."
+        ],
     )
 
 
@@ -456,7 +590,12 @@ def performance_table(grid):
     if not grid:
         return None
     headers = "".join(norm(x) for x in grid[0])
-    if not ("项目名称" in headers and any(w in headers for w in ["客户", "用户", "合同", "金额", "联系", "采购人"])):
+    if not (
+        "项目名称" in headers
+        and any(
+            w in headers for w in ["客户", "用户", "合同", "金额", "联系", "采购人"]
+        )
+    ):
         return None
     body = []
     for row in grid[1:]:
@@ -479,8 +618,12 @@ def m09(ctx):
         **ENTITY_PATTERNS,
         "identity_number": re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)"),
         "bank_account": re.compile(r"(?:账号|帐号)[：:]?\s*([0-9]{12,30})"),
-        "address": re.compile(r"(?:注册地址|住所|经营场所|联系地址)[：:]\s*([^\n；;]{6,100})"),
-        "person": re.compile(r"(?:法定代表人|授权代表|委托代理人|项目负责人|联系人)[：:]\s*([\u4e00-\u9fff]{2,4})(?=[\s，,。；;（(]|$)"),
+        "address": re.compile(
+            r"(?:注册地址|住所|经营场所|联系地址)[：:]\s*([^\n；;]{6,100})"
+        ),
+        "person": re.compile(
+            r"(?:法定代表人|授权代表|委托代理人|项目负责人|联系人)[：:]\s*([\u4e00-\u9fff]{2,4})(?=[\s，,。；;（(]|$)"
+        ),
     }
     template = template_texts(ctx)
     index = defaultdict(list)
@@ -491,7 +634,9 @@ def m09(ctx):
     for doc in ctx.documents("bid"):
         for block in blocks(ctx, doc):
             raw = block["text"]
-            for table in html_tables(block["raw"], warnings=getattr(ctx, "warnings", None)):
+            for table in html_tables(
+                block["raw"], warnings=getattr(ctx, "warnings", None)
+            ):
                 observed = performance_table(table["rows"])
                 if observed is not None:
                     performance.append(
@@ -518,8 +663,14 @@ def m09(ctx):
                     if ident in seen:
                         continue
                     seen.add(ident)
-                    refs = [evidence(ctx, doc, block, context, entity=value, entity_type=kind)]
-                    public = any(norm(value) in t for t in template[(doc["round"], doc["lot"])])
+                    refs = [
+                        evidence(
+                            ctx, doc, block, context, entity=value, entity_type=kind
+                        )
+                    ]
+                    public = any(
+                        norm(value) in t for t in template[(doc["round"], doc["lot"])]
+                    )
                     row = {
                         "kind": "entity_occurrence",
                         "document_id": doc["id"],
@@ -544,16 +695,22 @@ def m09(ctx):
                 "kind": "shared_entity",
                 "entity_type": k[2],
                 "value": k[3],
-                "public_source_match": any(r["found_in_tender_or_public_template"] for r in rr),
+                "public_source_match": any(
+                    r["found_in_tender_or_public_template"] for r in rr
+                ),
                 "occurrence_count": len(rr),
-                "contexts": [{"document_id": r["document_id"], "text": r["context"]} for r in rr],
+                "contexts": [
+                    {"document_id": r["document_id"], "text": r["context"]} for r in rr
+                ],
                 "evidence": [e for r in rr for e in r["evidence"]],
                 "review_note": "Identity belongs to the owner in each local context, not necessarily the bidder. Shared manufacturer/issuer/buyer/bank details require role verification.",
             }
         )
     return outcome(
         {
-            "extracted_entity_occurrences": dict(Counter(r["entity_type"] for r in inventory)),
+            "extracted_entity_occurrences": dict(
+                Counter(r["entity_type"] for r in inventory)
+            ),
             "entity_occurrences_by_document": dict(by_doc),
             "shared_identifier_groups": len(findings),
             "performance_tables_collected": len(performance),
@@ -562,5 +719,7 @@ def m09(ctx):
         status="partial",
         entity_inventory=inventory,
         performance_observations=performance,
-        limitations=["Original and OCR visible fields are scanned; no external relationship data. Reused certificates/customers/manufacturer identifiers are distinct from bidder principals. No history-derived entity dictionary is used."],
+        limitations=[
+            "Original and OCR visible fields are scanned; no external relationship data. Reused certificates/customers/manufacturer identifiers are distinct from bidder principals. No history-derived entity dictionary is used."
+        ],
     )
