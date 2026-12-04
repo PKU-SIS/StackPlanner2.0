@@ -11,6 +11,9 @@ Historical experiment notes:
 ## Opt-in report dialogue
 
 Post-delivery multi-turn code lives in `packages/harness/deerflow/sp/report/turns/`.
+The read-only `turns/presentation.py` dialogue projection exposes the active
+accepted final Markdown path and node/tree changes against that version's
+parent for the workspace UI; it does not assess semantic edit quality.
 Read `../docs/research-report/MULTITURN_IMPLEMENTATION.md` before changing it.
 Eligibility requires latest-message `report_dialogue.enabled=true`, a bound native
 report ID, authenticated runtime ownership, and a validated accepted delivery.

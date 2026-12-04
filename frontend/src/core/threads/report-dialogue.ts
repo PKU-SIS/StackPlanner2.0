@@ -9,6 +9,8 @@ export type ReportDialogueView = {
   binding: ReportDialogueBinding | null;
   head_version_id: string | null;
   active_version_id: string | null;
+  active_final_path?: string | null;
+  active_changes?: { kind: "added" | "changed" | "removed"; title: string }[];
   versions: {
     version_id: string;
     report_id: string;

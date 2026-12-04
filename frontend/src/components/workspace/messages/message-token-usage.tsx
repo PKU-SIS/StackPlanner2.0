@@ -12,13 +12,15 @@ function TokenUsageSummary({
   inputTokens,
   outputTokens,
   totalTokens,
+  visibleMessagesOnly = false,
 }: {
   className?: string;
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
+  visibleMessagesOnly?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   return (
     <div
@@ -40,6 +42,13 @@ function TokenUsageSummary({
       <span className="font-medium">
         {t.tokenUsage.total}: {formatTokenCount(totalTokens ?? 0)}
       </span>
+      {visibleMessagesOnly && (
+        <span>
+          {locale === "zh-CN"
+            ? "仅统计可见消息；子智能体用量见顶部统计"
+            : "Visible messages only; subagent usage is in the top summary"}
+        </span>
+      )}
     </div>
   );
 }
@@ -77,6 +86,7 @@ export function MessageTokenUsageList({
       inputTokens={usage.inputTokens}
       outputTokens={usage.outputTokens}
       totalTokens={usage.totalTokens}
+      visibleMessagesOnly
     />
   );
 }

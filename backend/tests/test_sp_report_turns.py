@@ -41,6 +41,34 @@ def test_freeze_fork_and_restore_are_independent(tmp_path):
     assert restored.draft_file("n2", "d1").read_text() == "Seed body for n2.\n"
 
 
+def test_dialogue_view_exposes_active_delivered_report_path(tmp_path):
+    from deerflow.sp.report.turns.presentation import dialogue_view
+
+    ctx, store = accepted(tmp_path)
+    origin = store.freeze("r1", resolved_query="Original requirement")
+    view = dialogue_view(ctx.state, user_id=get_effective_user_id(), thread_id="t1")
+    final = ReportLedger.load(ReportPaths(tmp_path, "r1")).payload["final_report"]
+    assert view["active_version_id"] == origin["turn_id"]
+    assert view["active_final_path"] == final["virtual_path"]
+    assert view["active_changes"] == []
+
+
+def test_section_changes_uses_canonical_drafts_and_tree_nodes(tmp_path):
+    from deerflow.sp.report.turns.presentation import _section_changes
+
+    old_tree = tmp_path / "old-tree.json"
+    new_tree = tmp_path / "new-tree.json"
+    old_tree.write_text(json.dumps({"nodes": [{"node_id": "n1", "title": "Old"}, {"node_id": "n2", "title": "Removed"}]}))
+    new_tree.write_text(json.dumps({"nodes": [{"node_id": "n1", "title": "Old"}, {"node_id": "n3", "title": "Added"}]}))
+    old = SimpleNamespace(payload={"tree": {"path": str(old_tree)}, "drafts": [{"node_id": "n1", "sha256": "before", "is_current": True}]})
+    new = SimpleNamespace(payload={"tree": {"path": str(new_tree)}, "drafts": [{"node_id": "n1", "sha256": "after", "is_current": True}]})
+    assert _section_changes(new, old) == [
+        {"kind": "added", "title": "Added"},
+        {"kind": "removed", "title": "Removed"},
+        {"kind": "changed", "title": "Old"},
+    ]
+
+
 def test_publish_requires_new_native_delivery(tmp_path):
     _, store = accepted(tmp_path)
     first = store.freeze("r1", resolved_query="Original")

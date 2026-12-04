@@ -105,6 +105,9 @@ synthesis-only specialist: it consumes materialized evidence, preserves sources
 and pinned feedback, exposes missing evidence, and creates complete versioned
 Markdown revisions. `FINISH` requires the exact current report Artifact rather
 than a research note or an unregistered filesystem path.
+For a delivered report conversation, the workspace shows the active version's
+final Markdown download and the sections changed from its parent version;
+saved report files and version copies remain available under View changes.
 
 ### Artifacts, sandbox, and multimodal delivery
 

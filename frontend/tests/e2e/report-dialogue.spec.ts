@@ -220,6 +220,8 @@ test("report snapshot files stay behind the existing view action", async ({
           files: [
             "outputs/report/r39/materials/source.md",
             "outputs/report/current.json",
+            "outputs/sp/outline/revision.json",
+            "outputs/sp/research_observation/summary.json",
             "/mnt/user-data/outputs/report/r2/final/report.md",
           ].map((path) => ({
             path,
@@ -245,6 +247,7 @@ test("report snapshot files stay behind the existing view action", async ({
     timeout: 60000,
   });
   await expect(page.getByText(/source\.md/)).toHaveCount(0);
+  await expect(page.getByText(/revision\.json/)).toHaveCount(0);
   await page.getByRole("button", { name: "View changes", exact: true }).click();
   await expect(
     page
@@ -252,4 +255,117 @@ test("report snapshot files stay behind the existing view action", async ({
       .getByText(/source\.md/)
       .first(),
   ).toBeVisible();
+});
+
+test("an imported report with no chat does not show inherited chapter progress", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Imported report",
+        messages: [],
+      },
+    ],
+  });
+  await page.route("**/api/threads/*/report-view", (route) =>
+    route.fulfill({
+      json: {
+        report_view: {
+          status: "delivered",
+          report_id: "r4",
+          writer_pipeline: {
+            max_concurrent: 3,
+            nodes: [
+              {
+                node_id: "n1",
+                title: "Old chapter",
+                status: "completed",
+                task_id: "old-writer",
+                run_id: "old-run",
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await page.route("**/api/threads/*/report-dialogue", (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        binding: { enabled: true, report_id: "r4" },
+        head_version_id: "t0002",
+        active_version_id: "t0002",
+        versions: [
+          {
+            version_id: "t0002",
+            report_id: "r4",
+            is_active: true,
+            is_head: true,
+          },
+        ],
+        current_turn: null,
+      },
+    }),
+  );
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await expect(page.getByTestId("report-dialogue-control")).toBeVisible();
+  await expect(page.getByTestId("report-writer-pipeline")).toHaveCount(0);
+});
+
+test("bound report steps name the actual delegated roles", async ({ page }) => {
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Report role visibility",
+        messages: [
+          {
+            id: "report-human",
+            type: "human",
+            content: "Edit and check the report",
+            additional_kwargs: {
+              report_dialogue: { enabled: true, report_id: "r1" },
+            },
+          },
+          {
+            id: "report-delegates",
+            type: "ai",
+            content: "",
+            tool_calls: [
+              {
+                id: "writer-call",
+                name: "sp_delegate",
+                args: { target_agent: "reporter", task: "Revise section 2.2" },
+                type: "tool_call",
+              },
+              {
+                id: "research-call",
+                name: "sp_delegate",
+                args: { target_agent: "researcher", task: "Check a source" },
+                type: "tool_call",
+              },
+            ],
+          },
+          {
+            id: "report-final",
+            type: "ai",
+            content: "Report delivered.",
+          },
+        ],
+      },
+    ],
+  });
+  await page.route("**/api/threads/*/report-dialogue", (route) =>
+    route.fulfill({ json: { available: false } }),
+  );
+  await page.route("**/api/threads/*/report-view", (route) =>
+    route.fulfill({ json: { report_view: null } }),
+  );
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await expect(page.getByTestId("report-role-summary")).toContainText(
+    "Writer → Researcher",
+  );
 });

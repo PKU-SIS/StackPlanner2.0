@@ -379,6 +379,7 @@ export default function ChatPage() {
                   )}
                   {!isWelcomeMode && dialogue.data?.available && (
                     <ReportDialogueControl
+                      threadId={threadId}
                       view={dialogue.data}
                       selected={reportSelection?.threadId === threadId}
                       running={thread.isLoading}

@@ -46,10 +46,15 @@ export function WorkspaceChangeBadge({
   const files = sortWorkspaceChanges(data.files);
   // Pointer and archived/superseded files belong to the same report output.
   // Mixed code/report runs retain the ordinary preview.
+  const hasReportFiles = files.some((file) =>
+    /(?:^|\/)outputs\/(?:report|report_dialogue)\//.test(file.path),
+  );
   const compactReport =
-    files.length > 0 &&
+    hasReportFiles &&
     files.every((file) =>
-      /(?:^|\/)outputs\/(?:report|report_dialogue)\//.test(file.path),
+      /(?:^|\/)outputs\/(?:report|report_dialogue|sp\/(?:outline|research_observation))\//.test(
+        file.path,
+      ),
     );
 
   return (
@@ -96,8 +101,8 @@ export function WorkspaceChangeBadge({
           {compactReport && (
             <div className="text-muted-foreground px-3 py-2 text-xs">
               {locale === "zh-CN"
-                ? "展开查看本轮保存的报告文件。"
-                : "Open to view the saved report files."}
+                ? "本轮保存了报告文件及版本副本；文件数量不代表正文修改处数。展开查看明细。"
+                : "Saved report files include version copies; file counts do not measure text edits. Open for details."}
             </div>
           )}
           {!isLoading &&

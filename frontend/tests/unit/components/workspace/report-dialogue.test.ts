@@ -29,6 +29,7 @@ function render(value: ReportDialogueView, selected = false, running = false) {
       I18nContext.Provider,
       { value: { locale: "zh-CN", setLocale: () => undefined } },
       createElement(ReportDialogueControl, {
+        threadId: "thread-1",
         view: value,
         selected,
         running,
@@ -52,4 +53,17 @@ test("restored version is shown as active; running hides stale completion", () =
   expect(active).toContain('checked=""');
   expect(active).toContain("正在处理本轮");
   expect(active).not.toContain("已恢复所选版本");
+});
+
+test("active version names its exact downloadable final report", () => {
+  const html = render({
+    ...view,
+    active_final_path: "/mnt/user-data/outputs/report/r1/final/report-1.md",
+    active_changes: [{ kind: "changed", title: "3.1 退出迁移" }],
+  });
+  expect(html).toContain("下载当前报告");
+  expect(html).toContain("report-1.md");
+  expect(html).toContain("本版改动章节：");
+  expect(html).toContain("3.1 退出迁移");
+  expect(render(view)).not.toContain("下载当前报告");
 });

@@ -151,6 +151,16 @@ version and source-message outcome without guessing native delivery. The helper
 `core/threads/report-dialogue.ts` preserves additional message fields and never
 forwards a selection to another thread. Mock/new/static pages do not poll.
 Do not automatically bind every later user message just because a report exists.
+The projection also supplies the accepted active final path and canonical
+node/tree changes relative to that version's parent. The control downloads that
+exact path and labels the affected sections. These section labels are not a
+paragraph diff. File badges include report-owned `outputs/sp/outline/` and
+`outputs/sp/research_observation/` paths when the same run has report files;
+ordinary mixed code runs retain their normal preview. Per-turn message tokens
+are labelled as visible-message usage, with subagent usage in the top summary.
+Collapsed bound-report task groups show the recorded delegated roles (Writer,
+Outline, Researcher, GitAgent) in their summary; this reflects actual subtask
+records rather than an expected routing plan.
 
 
 Bound report submissions receive a UUID once in buildThreadSubmitMessages so

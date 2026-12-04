@@ -333,16 +333,19 @@ export function MessageList({
   const boundRevision = latestHuman?.additional_kwargs?.report_dialogue as
     | { enabled?: boolean }
     | undefined;
-  const revisionRunId = boundRevision?.enabled
-    ? (messages
-        .slice(latestHumanIndex)
-        .map(
-          (message) =>
-            (message as { run_id?: string }).run_id ??
-            (message.additional_kwargs?.run_id as string | undefined),
-        )
-        .find(Boolean) ?? null)
-    : undefined;
+  const revisionRunId =
+    latestHumanIndex < 0
+      ? null
+      : boundRevision?.enabled
+        ? (messages
+            .slice(latestHumanIndex)
+            .map(
+              (message) =>
+                (message as { run_id?: string }).run_id ??
+                (message.additional_kwargs?.run_id as string | undefined),
+            )
+            .find(Boolean) ?? null)
+        : undefined;
   const presentedReportPaths = new Set(
     messages.flatMap((message) =>
       extractPresentFilesFromMessage(message).filter((path) =>
@@ -1019,12 +1022,36 @@ export function MessageList({
               const subagentDebugMessageIds: string[] = [];
               const renderedTaskIds = new Set<string>();
               if (tasks.size > 0) {
+                const reportRoles = foldReportSteps
+                  ? Array.from(
+                      new Set(
+                        Array.from(tasks.values()).map((task) => {
+                          const role = String(task.subagent_type || "");
+                          return role === "reporter"
+                            ? "Writer"
+                            : role === "outline"
+                              ? "Outline"
+                              : role === "researcher"
+                                ? "Researcher"
+                                : role === "git_agent"
+                                  ? "GitAgent"
+                                  : role;
+                        }),
+                      ),
+                    ).filter(Boolean)
+                  : [];
                 results.push(
                   <div
                     key="subtask-count"
                     className="text-muted-foreground pt-2 text-sm font-normal"
                   >
                     {t.subtasks.executing(tasks.size)}
+                    {reportRoles.length > 0 && (
+                      <span data-testid="report-role-summary">
+                        {" · "}
+                        {reportRoles.join(" → ")}
+                      </span>
+                    )}
                   </div>,
                 );
               }

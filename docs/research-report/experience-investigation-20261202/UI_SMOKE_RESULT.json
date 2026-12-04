@@ -1,0 +1,70 @@
+[
+  {
+    "case": "baseline",
+    "turn": "t0005",
+    "path": "/mnt/user-data/outputs/report/r7/final/report-5.md",
+    "sha256": "312d4ec56652459b1206f17a635724a3a64084c3f1d8875bf69e5c197e83d8ce"
+  },
+  {
+    "case": "edit-1",
+    "query": "只在当前报告“维护与治理成本”2.2 的“作者判断（建议）”段落末尾，紧接现有“建议按季度复核治理能力的替代路径。”再增加一句“复核记录应注明责任人和下一次检查日期。”。其他正文、标题和引用原样保留，不检索。",
+    "turn": "t0007",
+    "status": "accepted",
+    "version": "t0007",
+    "path": "/mnt/user-data/outputs/report/r9/final/report-6.md",
+    "sha256": "712d3006c0a6e7867718922972b2ee2885ce6df0f88c73c943ae814e6d9f2c8b",
+    "seconds": 10.561,
+    "added_sentence": true,
+    "original_sentence": true,
+    "changes": [
+      {
+        "kind": "changed",
+        "title": "2.2 治理能力自身的生命周期成本：治理工具退场与能力内建"
+      }
+    ]
+  },
+  {
+    "case": "edit-2",
+    "query": "只删除上一轮新增的“复核记录应注明责任人和下一次检查日期。”这一句。保留“建议按季度复核治理能力的替代路径。”以及其他所有正文、标题和引用，不检索，不回退整个版本。",
+    "turn": "t0008",
+    "status": "accepted",
+    "version": "t0008",
+    "path": "/mnt/user-data/outputs/report/r10/final/report-7.md",
+    "sha256": "312d4ec56652459b1206f17a635724a3a64084c3f1d8875bf69e5c197e83d8ce",
+    "seconds": 10.467,
+    "added_sentence": false,
+    "original_sentence": true,
+    "changes": [
+      {
+        "kind": "changed",
+        "title": "2.2 治理能力自身的生命周期成本：治理工具退场与能力内建"
+      }
+    ]
+  },
+  {
+    "case": "read-only",
+    "query": "只读问答：当前报告“维护与治理成本”2.2 的“作者判断（建议）”段最后一句是什么？请直接引用原文，不修改报告，不检索，不生成新版本。",
+    "turn": "t0009",
+    "status": "read_only",
+    "before_version": "t0008",
+    "after_version": "t0008",
+    "seconds": 11.01,
+    "path": "/mnt/user-data/outputs/report/r10/final/report-7.md"
+  },
+  {
+    "case": "event-persistence-edit",
+    "query": "只在当前报告“维护与治理成本”2.2 的“作者判断（建议）”段最后追加一句“该复核记录由治理负责人归档。”。其他正文、标题和引用原样保留，不检索。",
+    "turn": "t0010",
+    "status": "accepted",
+    "before_version": "t0008",
+    "after_version": "t0010",
+    "seconds": 13.338,
+    "path": "/mnt/user-data/outputs/report/r11/final/report-8.md",
+    "changes": [
+      {
+        "kind": "changed",
+        "title": "2.2 治理能力自身的生命周期成本：治理工具退场与能力内建"
+      }
+    ]
+  }
+]
