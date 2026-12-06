@@ -39,6 +39,7 @@ sandbox:
   # Explicitly authorized by the user: native coder requires a bash tool.
   # LocalSandboxProvider executes it on the host, not inside a container.
   allow_host_bash: true
+  read_file_output_max_chars: 262144
 skills:
   container_path: /mnt/skills
 memory:
@@ -47,6 +48,27 @@ memory:
 summarization:
   enabled: true
 
-# Match the verified DCC wide-budget experiment profile.
+# Match the verified DCC wide-budget closed-loop runtime profile.
 subagents:
   max_turns: 480
+  max_tokens_per_step: 4096
+  repetition_penalty: 1.05
+  token_budget:
+    enabled: true
+    max_tokens: 8000000
+    warn_threshold: 0.8
+    hard_stop_threshold: 1.0
+  agents:
+    sp-researcher:
+      max_turns: 480
+      max_tokens_per_step: 4096
+    sp-coder:
+      max_turns: 480
+      max_tokens_per_step: 4096
+    sp-reporter:
+      max_turns: 240
+      max_tokens_per_step: 8192
+      repetition_penalty: 1.0
+    sp-perception:
+      max_turns: 480
+      max_tokens_per_step: 4096

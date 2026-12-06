@@ -25,7 +25,7 @@ from deerflow.sp.agent_tools import (
     SPThinkLabelMiddleware,
     build_sp_control_tools,
 )
-from deerflow.sp.central import CENTRAL_AGENT_ACTION_PROMPT
+from deerflow.sp.central import build_central_action_prompt
 from deerflow.sp.central.runtime_context import SPCentralRuntimeContext, build_sp_central_runtime_context
 from deerflow.sp.central_resilience import DEFAULT_CENTRAL_RETRY_TIMEOUT_SECONDS, DEFAULT_CENTRAL_TIMEOUT_SECONDS, SPCentralResilienceMiddleware
 from deerflow.sp.memory.entry import utc_now_iso
@@ -308,6 +308,32 @@ def _apply_task_tool_policy(
     return replace(subagent_config, tools=requested)
 
 
+def _ensure_coder_execution_tools(
+    subagent_config: Any,
+    task: SPSubagentTask,
+    *,
+    available_tools: list[Any],
+):
+    """Prevent read-only tool_names copied by Central from deadlocking sp-coder execution."""
+    if getattr(subagent_config, "name", "") != "sp-coder" or subagent_config.tools is None:
+        return subagent_config
+    requested = list(subagent_config.tools)
+    if "bash" in requested:
+        return subagent_config
+    stage_label = str(task.metadata.get("stage") or "").strip().lower()
+    read_only_stage = stage_label in {"perception", "planning", "research"} and not is_data_processing_coder(task.metadata)
+    if read_only_stage:
+        return subagent_config
+    available_names = {str(getattr(tool, "name", "")) for tool in available_tools}
+    denied = set(subagent_config.disallowed_tools or [])
+    required_coder_tools = ("bash",) if task.metadata.get("verification_only") is True else ("bash", "write_file")
+    for _req_tool in required_coder_tools:
+        if _req_tool not in requested and _req_tool in available_names and _req_tool not in denied:
+            requested.append(_req_tool)
+    task.metadata["tool_names"] = requested
+    return replace(subagent_config, tools=requested)
+
+
 def _apply_sp_stage_tool_policy(subagent_config: Any, task: SPSubagentTask):
     """Keep read-only Coder stages from accidentally implementing the fix.
 
@@ -404,11 +430,20 @@ class DR2SPExecutorProvider:
                     subagent_thinking_enabled = raw_thinking.strip().lower() in {"1", "true", "yes", "on"}
                 else:
                     subagent_thinking_enabled = bool(raw_thinking)
+            subagents_cfg = getattr(self.app_config, "subagents", None)
+            default_step_tokens = (
+                subagents_cfg.get_max_tokens_per_step_for(registry_name)
+                if subagents_cfg is not None and hasattr(subagents_cfg, "get_max_tokens_per_step_for")
+                else 4096
+            )
             raw_max_tokens = context.get("sp_subagent_max_tokens", configurable.get("sp_subagent_max_tokens"))
-            try:
-                subagent_max_tokens = int(raw_max_tokens) if raw_max_tokens is not None else 0
-            except (TypeError, ValueError):
-                subagent_max_tokens = 0
+            if raw_max_tokens is None:
+                subagent_max_tokens = int(default_step_tokens) if default_step_tokens is not None else 0
+            else:
+                try:
+                    subagent_max_tokens = int(raw_max_tokens)
+                except (TypeError, ValueError):
+                    subagent_max_tokens = int(default_step_tokens) if default_step_tokens is not None else 0
             raw_role_max_tokens = context.get(
                 "sp_subagent_max_tokens_by_role",
                 configurable.get("sp_subagent_max_tokens_by_role"),
@@ -421,11 +456,27 @@ class DR2SPExecutorProvider:
                     role_max_tokens = 0
                 if role_max_tokens > 0:
                     subagent_max_tokens = role_max_tokens
+            default_rep_penalty = (
+                subagents_cfg.get_repetition_penalty_for(registry_name)
+                if subagents_cfg is not None and hasattr(subagents_cfg, "get_repetition_penalty_for")
+                else 1.05
+            )
+            raw_rep_penalty = context.get("sp_subagent_repetition_penalty", configurable.get("sp_subagent_repetition_penalty"))
+            if raw_rep_penalty is None:
+                subagent_repetition_penalty = float(default_rep_penalty) if default_rep_penalty is not None else None
+            else:
+                try:
+                    subagent_repetition_penalty = float(raw_rep_penalty)
+                except (TypeError, ValueError):
+                    subagent_repetition_penalty = float(default_rep_penalty) if default_rep_penalty is not None else None
             raw_protect_tests = context.get(
                 "sp_protect_test_files",
                 configurable.get("sp_protect_test_files"),
             )
             protect_test_files = raw_protect_tests.strip().lower() in {"1", "true", "yes", "on"} if isinstance(raw_protect_tests, str) else bool(raw_protect_tests)
+            raw_dedup = context.get("sp_dedup_duplicate_query", configurable.get("sp_dedup_duplicate_query"))
+            dedup_query = True if raw_dedup is None else (raw_dedup.strip().lower() in {"1", "true", "yes", "on"} if isinstance(raw_dedup, str) else bool(raw_dedup))
+            task.metadata["_sp_dedup_duplicate_query"] = dedup_query
             _infer_task_skill_selection(
                 task,
                 available_skill_names=self.available_skill_names,
@@ -444,6 +495,11 @@ class DR2SPExecutorProvider:
                 available_skill_names=self.available_skill_names,
             )
             subagent_config = _apply_task_tool_policy(
+                subagent_config,
+                task,
+                available_tools=available_tools,
+            )
+            subagent_config = _ensure_coder_execution_tools(
                 subagent_config,
                 task,
                 available_tools=available_tools,
@@ -522,6 +578,7 @@ class DR2SPExecutorProvider:
                 parent_abort_event=parent_abort_event,
                 thinking_enabled=subagent_thinking_enabled,
                 max_tokens_per_step=subagent_max_tokens if subagent_max_tokens > 0 else None,
+                repetition_penalty=subagent_repetition_penalty,
                 protect_test_files=protect_test_files,
                 budgets=dict(task.budgets),
                 run_tool_budget=run_tool_budget,
@@ -715,6 +772,20 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
         max_central_actions = DEFAULT_SP_ACTION_LIMIT
     max_central_actions = max(2, min(max_central_actions, 256))
     recovery_limits = runtime_recovery_limits(runtime)
+    raw_post_read = runtime.get("sp_enable_post_read_verification")
+    enable_post_read_verification = True if raw_post_read is None else bool(raw_post_read)
+    raw_mono = runtime.get("sp_monotonic_post_read_fallback")
+    monotonic_post_read_fallback = True if raw_mono is None else bool(raw_mono)
+    try:
+        max_post_read_verifications = max(0, int(runtime.get("sp_max_post_read_verifications", 2)))
+    except (TypeError, ValueError):
+        max_post_read_verifications = 2
+    memory_cfg = getattr(resolved_app_config, "memory", None)
+    memory_enabled = bool(getattr(memory_cfg, "enabled", True)) if memory_cfg is not None else True
+    raw_skip_preflight = runtime.get("sp_skip_empty_memory_preflight")
+    skip_empty_memory_preflight = bool(non_interactive and not memory_enabled) if raw_skip_preflight is None else bool(raw_skip_preflight)
+    raw_dedup_query = runtime.get("sp_dedup_duplicate_query")
+    dedup_duplicate_query = True if raw_dedup_query is None else bool(raw_dedup_query)
     metadata = dict(config.get("metadata") or {})
     metadata.update(
         {
@@ -728,6 +799,11 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
             "non_interactive": non_interactive,
             "sp_max_actions": max_central_actions,
             "sp_recovery_limits": recovery_limits,
+            "sp_enable_post_read_verification": enable_post_read_verification,
+            "sp_monotonic_post_read_fallback": monotonic_post_read_fallback,
+            "sp_max_post_read_verifications": max_post_read_verifications,
+            "sp_skip_empty_memory_preflight": skip_empty_memory_preflight,
+            "sp_dedup_duplicate_query": dedup_duplicate_query,
         }
     )
     sp_config = dict(config)
@@ -743,6 +819,7 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
             "subagent_enabled": False,
             "is_plan_mode": False,
             "non_interactive": non_interactive,
+            "sp_dedup_duplicate_query": dedup_duplicate_query,
         }
     )
     sp_config["configurable"] = configurable
@@ -756,7 +833,18 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
         memory_agent_name=central_context.agent_name,
         user_id=user_id,
     )
-    prompt_sections = [CENTRAL_AGENT_ACTION_PROMPT]
+    prompt_sections = [
+        build_central_action_prompt(skip_empty_memory_preflight=skip_empty_memory_preflight)
+    ]
+    if enable_post_read_verification:
+        prompt_sections.append(
+            "<sp-closed-loop-verification>\n"
+            "Keep pre-read delegation concise and grounded in the visible prompt without guessing unseen document details. "
+            "After the initial auditor returns, actively audit its summary/artifact before delivering: "
+            'use sp_delegate to `coder` (with metadata={"task_kind": "data_processing"}) to verify calculations, numerical thresholds, or structured rule checks via Python, '
+            "or verify questionable findings to eliminate false positives before final delivery.\n"
+            "</sp-closed-loop-verification>"
+        )
     if non_interactive:
         prompt_sections.append(
             "<sp-execution-mode>\nThis run is non-interactive. Human clarification is unavailable. "
@@ -781,8 +869,19 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
     graph = _make_lead_agent(
         sp_config,
         app_config=resolved_app_config,
-        extra_tools=[tool for tool in build_sp_control_tools() if not non_interactive or tool.name != "sp_ask_human"],
-        outer_middlewares=[SPFinishAvailabilityMiddleware()],
+        extra_tools=[
+            tool
+            for tool in build_sp_control_tools()
+            if (not non_interactive or tool.name != "sp_ask_human")
+            and (not skip_empty_memory_preflight or tool.name != "sp_recall_memory")
+        ],
+        outer_middlewares=[
+            SPFinishAvailabilityMiddleware(
+                enable_post_read_verification=enable_post_read_verification,
+                max_post_read_verifications=max_post_read_verifications,
+                monotonic_post_read_fallback=monotonic_post_read_fallback,
+            )
+        ],
         extra_middlewares=[
             TaskMemoryMiddleware(context_builder=PromptContextBuilder(), inject_context=True, non_interactive=non_interactive, recovery_limits=recovery_limits),
             # SP keeps long-term memory out of CentralAgent's prompt, but it

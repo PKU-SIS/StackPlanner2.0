@@ -51,6 +51,17 @@ class SubagentOverrideConfig(BaseModel):
         default=None,
         description="Per-run token budget override for this subagent (None = use the global subagents.token_budget default). Symmetric with timeout_seconds/max_turns.",
     )
+    max_tokens_per_step: int | None = Field(
+        default=None,
+        ge=1,
+        description="Per-turn output token limit override for this subagent (None = use global subagents.max_tokens_per_step default).",
+    )
+    repetition_penalty: float | None = Field(
+        default=None,
+        ge=1.0,
+        le=2.0,
+        description="Optional repetition penalty override for this subagent on compatible endpoints (1.0 disables).",
+    )
 
 
 class CustomSubagentConfig(BaseModel):
@@ -106,6 +117,17 @@ class SubagentsAppConfig(BaseModel):
     token_budget: TokenBudgetConfig = Field(
         default_factory=default_subagent_token_budget,
         description="Default per-run token budget for subagents — a cost-ceiling backstop that engages by default (#3875 Phase 2). Set enabled: false to disable, or override per agent via agents.<name>.token_budget.",
+    )
+    max_tokens_per_step: int | None = Field(
+        default=4096,
+        ge=1,
+        description="Default per-turn output token cap for subagents so a single turn cannot exhaust the entire context window.",
+    )
+    repetition_penalty: float | None = Field(
+        default=1.05,
+        ge=1.0,
+        le=2.0,
+        description="Default gentle repetition penalty for subagents on compatible endpoints to prevent greedy self-doubt loops (1.0 disables).",
     )
     agents: dict[str, SubagentOverrideConfig] = Field(
         default_factory=dict,
@@ -180,6 +202,20 @@ class SubagentsAppConfig(BaseModel):
         if override is not None and override.token_budget is not None:
             return override.token_budget
         return self.token_budget
+
+    def get_max_tokens_per_step_for(self, agent_name: str) -> int | None:
+        """Get the effective per-turn output token cap for a specific agent."""
+        override = self.agents.get(agent_name)
+        if override is not None and override.max_tokens_per_step is not None:
+            return override.max_tokens_per_step
+        return self.max_tokens_per_step
+
+    def get_repetition_penalty_for(self, agent_name: str) -> float | None:
+        """Get the effective repetition penalty for a specific agent."""
+        override = self.agents.get(agent_name)
+        if override is not None and override.repetition_penalty is not None:
+            return override.repetition_penalty
+        return self.repetition_penalty
 
 
 _subagents_config: SubagentsAppConfig = SubagentsAppConfig()

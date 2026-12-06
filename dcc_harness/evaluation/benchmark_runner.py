@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy as _clasp_copy
 import dataclasses
 import hashlib
 import json
@@ -10,6 +11,7 @@ import math
 import os
 import threading
 import time
+from contextvars import ContextVar as _ClaspContextVar
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,6 +35,143 @@ from .benchmarks import (
     native_model_error_status,
 )
 
+_CLASP_ACTIVE_ROLLOUT: dict[str, Any] | None = None
+_CLASP_RECORD_LOCK = threading.Lock()
+_CLASP_CALL_SEQ = 0
+_CLASP_SESSION_SEQ: dict[str, int] = {}
+_CLASP_IN_CALL: _ClaspContextVar[bool] = _ClaspContextVar("clasp_in_call", default=False)
+_CLASP_LAST_WIRE_REQ: _ClaspContextVar[dict[str, Any] | None] = _ClaspContextVar("clasp_last_wire_req", default=None)
+
+
+def _interface_recording_enabled() -> bool:
+    return os.environ.get("SP_RECORD_INTERFACE_CALLS") == "1" or os.environ.get("CLASP_RECORD_INTERFACE_CALLS") == "1"
+
+
+def _clasp_resolve_session_and_role(model_self: Any, wire_req: dict[str, Any], run_id: str) -> tuple[str, str, str | None]:
+    msgs = wire_req.get("messages") or []
+    tools = wire_req.get("tools") or []
+    sys_texts = [str(m.get("content") or "") for m in msgs if isinstance(m, dict) and m.get("role") == "system"]
+    joined_sys = "\n".join(sys_texts)
+    if not tools and ("Summarize" in joined_sys or "summary of the conversation" in joined_sys.lower()):
+        return f"{run_id}::helper::summarizer", "helper_summarizer", None
+
+    action_id = None
+    parsed_sub_role = None
+    tag = "<sp-subagent-task>"
+    for m in reversed(msgs):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        body = m.get("content")
+        if isinstance(body, str) and tag in body:
+            rest = body.split(tag, 1)[1].lstrip()
+            try:
+                obj, _ = json.JSONDecoder().raw_decode(rest)
+                if isinstance(obj, dict):
+                    action_id = str(obj.get("action_id") or "") or None
+                    st = str(obj.get("subagent_type") or "")
+                    if st:
+                        parsed_sub_role = st if st.startswith("sp-") else f"sp-{st}"
+                    break
+            except (ValueError, TypeError):
+                continue
+
+    meta = getattr(model_self, "_clasp_session_meta", None)
+    if isinstance(meta, dict) and meta.get("role"):
+        role = str(meta["role"])
+        sid = f"{run_id}::sub::{action_id}" if action_id else str(meta["session_id"])
+        return sid, role, action_id
+    if parsed_sub_role:
+        sid = f"{run_id}::sub::{action_id or 'unknown'}"
+        return sid, parsed_sub_role, action_id
+
+    tool_names = [str((t.get("function") or {}).get("name") or "") for t in tools if isinstance(t, dict)]
+    if (
+        any(n.startswith("sp_") for n in tool_names)
+        or "StackPlanner" in joined_sys
+        or "<sp-task-context>" in joined_sys
+        or any("<sp-text-delivery-protocol>" in str(m.get("content") or "") for m in msgs if isinstance(m, dict))
+    ):
+        return f"{run_id}::central", "central", None
+    return f"{run_id}::helper::other", "helper_other", None
+
+
+def _clasp_emit_call_record(model_self: Any, wire_req: dict[str, Any] | None, message: Any, finish_reason: str | None = None) -> None:
+    global _CLASP_CALL_SEQ
+    if not _interface_recording_enabled():
+        return
+    active = _CLASP_ACTIVE_ROLLOUT
+    if not active or not isinstance(wire_req, dict) or message is None:
+        return
+    if getattr(message, "invalid_tool_calls", None):
+        return
+    add_kw = getattr(message, "additional_kwargs", None) or {}
+    if isinstance(add_kw, dict) and (add_kw.get("error_type") or add_kw.get("refusal")):
+        return
+
+    raw_content = getattr(message, "content", "")
+    if isinstance(raw_content, list):
+        parts = [
+            p if isinstance(p, str) else str(p.get("text", ""))
+            for p in raw_content
+            if isinstance(p, str) or (isinstance(p, dict) and p.get("type") == "text")
+        ]
+        content = "\n".join(parts)
+    else:
+        content = str(raw_content or "")
+
+    tcalls_out = []
+    for idx, tc in enumerate(getattr(message, "tool_calls", None) or []):
+        if not isinstance(tc, dict):
+            continue
+        tcalls_out.append(
+            {
+                "id": str(tc.get("id") or f"call_{idx}"),
+                "type": "function",
+                "function": {
+                    "name": str(tc.get("name") or ""),
+                    "arguments": json.dumps(tc.get("args") or {}, ensure_ascii=False),
+                },
+            }
+        )
+    if not content.strip() and not tcalls_out:
+        return
+
+    resp_msg: dict[str, Any] = {"role": "assistant", "content": content}
+    if tcalls_out:
+        resp_msg["tool_calls"] = tcalls_out
+
+    run_id = str(active["run_id"])
+    session_id, role, action_id = _clasp_resolve_session_and_role(model_self, wire_req, run_id)
+    req_clean = {
+        "messages": wire_req.get("messages") or [],
+        "tools": wire_req.get("tools") or [],
+        "tool_choice": wire_req.get("tool_choice"),
+        "response_format": wire_req.get("response_format"),
+    }
+    with _CLASP_RECORD_LOCK:
+        call_idx = _CLASP_CALL_SEQ
+        _CLASP_CALL_SEQ += 1
+        s_idx = _CLASP_SESSION_SEQ.get(session_id, 0)
+        _CLASP_SESSION_SEQ[session_id] = s_idx + 1
+        rec = {
+            "task_id": active["task_id"],
+            "benchmark": active["benchmark"],
+            "thread_id": active["thread_id"],
+            "run_id": run_id,
+            "session_id": session_id,
+            "action_id": action_id,
+            "role": role,
+            "call_index": call_idx,
+            "session_call_index": s_idx,
+            "model": str(wire_req.get("model") or getattr(model_self, "model_name", "") or ""),
+            "finish_reason": finish_reason,
+            "request": req_clean,
+            "response": resp_msg,
+        }
+        log_path: Path = active["log_path"]
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
 
 class _LoopLocalTransport:
     """Keep native model behavior while isolating its asynchronous pool."""
@@ -50,9 +189,27 @@ class _LoopLocalTransport:
         super().__init__(**kwargs)
 
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        base_url = str(getattr(self, "openai_api_base", "") or "")
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        if "api.deepseek.com" not in base_url and "api.openai.com" not in base_url and isinstance(payload, dict):
+            # Clamp max_tokens against configured context headroom on very large prompts
+            # without ever stripping max_tokens to unbounded (which would let a single
+            # subagent turn generate until context exhaustion).
+            ctx_limit = int(os.environ.get("SP_VLLM_CONTEXT_WINDOW", "65536"))
+            est_prompt_tokens = len(str(payload.get("messages", ""))) // 3
+            token_key = "max_tokens" if isinstance(payload.get("max_tokens"), int) else ("max_completion_tokens" if isinstance(payload.get("max_completion_tokens"), int) else None)
+            cur_max = payload.get(token_key) if token_key else None
+            if isinstance(cur_max, int) and cur_max > 0 and est_prompt_tokens + cur_max > ctx_limit:
+                remaining = ctx_limit - est_prompt_tokens - 256
+                if remaining >= 512:
+                    payload[token_key] = min(cur_max, remaining)
+                else:
+                    payload.pop("max_tokens", None)
+                    payload.pop("max_completion_tokens", None)
         spec = self.request_adapter_spec
         if not spec:
+            if _interface_recording_enabled() and isinstance(payload, dict):
+                _CLASP_LAST_WIRE_REQ.set(_clasp_copy.deepcopy(payload))
             return payload
         from importlib import import_module
 
@@ -63,7 +220,78 @@ class _LoopLocalTransport:
         result = adapter(payload)
         if not isinstance(result, dict):
             raise ValueError("model request adapter must return a request object")
+        if _interface_recording_enabled():
+            _CLASP_LAST_WIRE_REQ.set(_clasp_copy.deepcopy(result))
         return result
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+        tok = _CLASP_IN_CALL.set(True)
+        _CLASP_LAST_WIRE_REQ.set(None)
+        try:
+            res = super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+            if res.generations:
+                gen = res.generations[0]
+                fin = (gen.generation_info or {}).get("finish_reason") or getattr(gen.message, "response_metadata", {}).get("finish_reason")
+                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), gen.message, fin)
+            return res
+        finally:
+            _CLASP_IN_CALL.reset(tok)
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
+            return await super()._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+        tok = _CLASP_IN_CALL.set(True)
+        _CLASP_LAST_WIRE_REQ.set(None)
+        try:
+            res = await super()._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+            if res.generations:
+                gen = res.generations[0]
+                fin = (gen.generation_info or {}).get("finish_reason") or getattr(gen.message, "response_metadata", {}).get("finish_reason")
+                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), gen.message, fin)
+            return res
+        finally:
+            _CLASP_IN_CALL.reset(tok)
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
+            yield from super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs)
+            return
+        tok = _CLASP_IN_CALL.set(True)
+        _CLASP_LAST_WIRE_REQ.set(None)
+        acc = None
+        completed_clean = False
+        try:
+            for chunk in super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs):
+                acc = chunk if acc is None else acc + chunk
+                yield chunk
+            completed_clean = True
+        finally:
+            if completed_clean and acc is not None:
+                fin = (acc.generation_info or {}).get("finish_reason")
+                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), acc.message, fin)
+            _CLASP_IN_CALL.reset(tok)
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
+            async for chunk in super()._astream(messages, stop=stop, run_manager=run_manager, **kwargs):
+                yield chunk
+            return
+        tok = _CLASP_IN_CALL.set(True)
+        _CLASP_LAST_WIRE_REQ.set(None)
+        acc = None
+        completed_clean = False
+        try:
+            async for chunk in super()._astream(messages, stop=stop, run_manager=run_manager, **kwargs):
+                acc = chunk if acc is None else acc + chunk
+                yield chunk
+            completed_clean = True
+        finally:
+            if completed_clean and acc is not None:
+                fin = (acc.generation_info or {}).get("finish_reason")
+                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), acc.message, fin)
+            _CLASP_IN_CALL.reset(tok)
 
 
 class BenchmarkChatOpenAI(_LoopLocalTransport, ChatOpenAI):
@@ -96,6 +324,13 @@ class Settings:
     max_concurrent_subagents: int = 1
     central_timeout: float | None = None
     central_retry_timeout: float | None = None
+    enable_post_read_verification: bool = True
+    monotonic_post_read_fallback: bool = True
+    max_post_read_verifications: int = 2
+    skip_empty_memory_preflight: bool = True
+    dedup_duplicate_query: bool = True
+    subagent_max_tokens: int | None = None
+    subagent_repetition_penalty: float | None = None
 
     def __post_init__(self) -> None:
         from deerflow.sp.agent_tools import DEFAULT_SP_ACTION_LIMIT
@@ -178,8 +413,16 @@ def effective_app(settings: Settings, benchmark: str | None = None):
             values["use"] = plugin.vllm_provider
         if plugin.model_request_adapter:
             values["request_adapter_spec"] = plugin.model_request_adapter
+    def _build_extra_body(target_url: str) -> dict[str, Any] | None:
+        if not settings.thinking:
+            return None
+        eb: dict[str, Any] = {"thinking": {"type": settings.thinking}}
+        if "api.deepseek.com" not in str(target_url or "") and "api.openai.com" not in str(target_url or ""):
+            eb["chat_template_kwargs"] = {"enable_thinking": settings.thinking == "enabled"}
+        return eb
+
     if settings.thinking:
-        values["extra_body"] = {"thinking": {"type": settings.thinking}}
+        values["extra_body"] = _build_extra_body(settings.base_url)
     # Revalidate so AppConfig rebuilds its native name -> model indexes; merely
     # replacing models[0] leaves get_model_config() pointing at the template.
     payload = app.model_dump(mode="python")
@@ -272,9 +515,18 @@ async def _run_task(
             "model_name": app.models[0].name,
             "max_concurrent_subagents": settings.max_concurrent_subagents,
             "sp_max_actions": settings.max_iterations,
+            "sp_enable_post_read_verification": settings.enable_post_read_verification,
+            "sp_monotonic_post_read_fallback": settings.monotonic_post_read_fallback,
+            "sp_max_post_read_verifications": settings.max_post_read_verifications,
+            "sp_skip_empty_memory_preflight": settings.skip_empty_memory_preflight,
+            "sp_dedup_duplicate_query": settings.dedup_duplicate_query,
         },
         "context": context,
     }
+    if settings.subagent_max_tokens is not None:
+        config["configurable"]["sp_subagent_max_tokens"] = settings.subagent_max_tokens
+    if settings.subagent_repetition_penalty is not None:
+        config["configurable"]["sp_subagent_repetition_penalty"] = settings.subagent_repetition_penalty
     for field, native_key in (
         ("central_timeout", "sp_central_timeout_seconds"),
         ("central_retry_timeout", "sp_central_retry_timeout_seconds"),
@@ -295,7 +547,7 @@ async def _run_task(
                 inputs,
                 config={
                     "configurable": {"thread_id": thread_id},
-                    "recursion_limit": max(256, settings.max_iterations * 16),
+                    "recursion_limit": max(512, settings.max_iterations * 32),
                 },
                 context=context,
                 stream_mode=["values", "custom"],
@@ -310,6 +562,19 @@ async def _run_task(
                 )
                 trace.flush()
             os.fsync(trace.fileno())
+
+    global _CLASP_ACTIVE_ROLLOUT, _CLASP_CALL_SEQ
+    if _interface_recording_enabled():
+        with _CLASP_RECORD_LOCK:
+            _CLASP_CALL_SEQ = 0
+            _CLASP_SESSION_SEQ.clear()
+            _CLASP_ACTIVE_ROLLOUT = {
+                "task_id": task.id,
+                "benchmark": task.benchmark,
+                "thread_id": thread_id,
+                "run_id": run_id,
+                "log_path": output_dir / "interface_calls.jsonl",
+            }
 
     try:
         inputs = build_inputs(plugin, task.public_input(), thread_id)
@@ -374,6 +639,8 @@ async def _run_task(
         # Use the native cooperative abort signal when workers unwind after
         # timeout or external cancellation; never leave a second agent loop.
         abort.set()
+        with _CLASP_RECORD_LOCK:
+            _CLASP_ACTIVE_ROLLOUT = None
     result.update(
         elapsed_seconds=time.monotonic() - started,
         native_iterations=state.get("sp_loop_iteration"),
