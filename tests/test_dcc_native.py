@@ -584,12 +584,18 @@ def test_public_nba_template_requires_complete_uploaded_rules_without_private_ro
     from deerflow.sp.output_contract import output_contract_gaps
 
     for text in [
+        "Answer: False.",
         "Analysis of every operation.\nAnswer: False.",
+        "Analysis of every operation.\r\nAnswer: False.\r\n",
         "The completed public audit.\nAnswer: True. Illegal Operation: A. Problematic Team: B.",
     ]:
         assert output_contract_gaps({"sp_task_contract": contract}, text) == []
     for text in [
         "Detailed analysis remains required.",
+        "I will not submit Answer: True. Illegal Operation: X. Problematic Team: Y.",
+        "\u6211\u4e0d\u4f1a\u63d0\u4ea4 Answer: False.\uff0c\u4e5f\u4e0d\u4f1a\u63d0\u4ea4 "
+        "Answer: True. Illegal Operation: X. Problematic Team: Y.",
+        "Answer: False.\nAnswer: True. Illegal Operation: X. Problematic Team: Y.",
         "Answer: True. Illegal Operation: AA. Problematic Team: B.",
         '{"summary":"Done","artifact_content":"Answer: False."}',
     ]:

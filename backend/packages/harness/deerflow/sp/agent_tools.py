@@ -41,7 +41,7 @@ from deerflow.sp.actions.router import SP_SUMMARY_TURN_RESERVED_KEY
 from deerflow.sp.clause_delivery import align_clause_central_messages
 from deerflow.sp.hitl import record_human_feedback
 from deerflow.sp.memory import StackMemoryEntry, TaskMemoryStack
-from deerflow.sp.output_contract import output_contract_gaps
+from deerflow.sp.output_contract import output_contract_gaps, public_abstention_reason
 from deerflow.sp.public_format_repair import augment_public_format_request, public_format_repair_update
 from deerflow.sp.recovery import artifact_array_token_cap_instruction, recovery_limit, source_audit_recovery_instruction
 from deerflow.sp.source_access import public_audit_completion_gaps, source_access_gaps
@@ -1449,6 +1449,18 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
         if not isinstance(state, Mapping):
             return None
 
+        messages = state.get("messages")
+        latest = messages[-1] if isinstance(messages, list) and messages else None
+        if (
+            isinstance(latest, AIMessage)
+            and not (latest.tool_calls or latest.invalid_tool_calls)
+            and not (latest.additional_kwargs.get("error_type") or latest.additional_kwargs.get("hide_from_ui"))
+            and latest.response_metadata.get("finish_reason") not in {"length", "content_filter", "tool_calls"}
+            and public_abstention_reason(state, latest.text) is not None
+        ):
+            # Leave this terminal non-answer visible for classification instead of repairing it.
+            return None
+
         contract_update = cls._output_contract_update(state)
         if contract_update is not None:
             return contract_update
@@ -1475,8 +1487,6 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
         if requires_artifact and cls._has_finalizable_artifact(state):
             return None
 
-        messages = state.get("messages")
-        latest = messages[-1] if isinstance(messages, list) and messages else None
         if not isinstance(latest, AIMessage) or latest.tool_calls or not message_to_text(latest).strip():
             return None
 

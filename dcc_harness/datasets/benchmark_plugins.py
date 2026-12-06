@@ -92,6 +92,7 @@ def build_inputs(
     """Do not permit a plugin input builder to override native execution state."""
     from deerflow.config.paths import get_paths
     from deerflow.runtime.user_context import get_effective_user_id
+    from deerflow.sp.output_contract import ABSTENTION_PREFIX
     from langchain_core.messages import HumanMessage
 
     from dcc_harness.preprocessing.output_contracts import public_output_contract
@@ -132,11 +133,18 @@ def build_inputs(
             "\n\nPublic input files (read the complete source as needed):\n"
             + "\n".join(paths)
         )
+    output_contract = public_output_contract(public)
+    if output_contract.get("allow_abstention") is True:
+        prompt += (
+            "\n\nIf you cannot verify a verdict after checking the available evidence, "
+            f"return a plain-text non-answer whose first line is `{ABSTENTION_PREFIX} <reason>`. "
+            "Give the concrete reason on that line. Do not call FINISH or include an Answer line "
+            "when abstaining. Otherwise follow the original verdict and evidence requirements."
+        )
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 12_000:
         raise ValueError(
             "benchmark instructions must be 1..12000 characters; put documents in files"
         )
-    output_contract = public_output_contract(public)
     if plugin.name == "clause" and plugin.run_policy is not None:
         # The autonomous file transport owns its source reads and registered answer.
         # Keep the public JSON schema, without assigning the audit to a fixed role.

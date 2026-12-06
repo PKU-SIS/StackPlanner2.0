@@ -821,3 +821,5 @@ retains native `read_file`/`grep`, while `1` preserves the existing opt-in remov
 of repeated source reads while the complete originals remain visible. Original
 tool results, real EOF responses, partial/blocked status, acceptance and call
 budgets remain unchanged; existing syntax-final turns carry the same verified fact.
+
+NBA inline benchmark tasks support explicit abstention (`Abstain: <reason>`). Such terminal non-answers remain `unfinished` instead of being repaired into a verdict. A submitted verdict must occupy its own final line and must not compete with another Answer marker. This changes delivery validation, not the official NBA scorer. Use a new run directory for comparisons.

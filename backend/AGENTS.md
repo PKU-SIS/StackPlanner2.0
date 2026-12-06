@@ -1758,3 +1758,5 @@ current proof or unavailable context budgets. Fresh-process real native builder
 tests in `test_sp_clause_delivery_prompt.py` cover both read-policy flags in
 sync/async HTTP, a complete four-line original with its actual beyond-EOF result,
 and unchanged model-owned complete/partial/blocked outputs.
+
+`sp.output_contract.public_abstention_reason` is gated by an explicit inline benchmark contract. Central format recovery leaves eligible terminal abstentions visible for offline classification; native errors, hidden messages, truncated generations and actual tool calls retain their existing handling. The classifier ignores fenced/quoted examples and distinguishes uncertainty from explicitly withholding a verdict. This gate does not certify evidence or change non-opted-in workflows.

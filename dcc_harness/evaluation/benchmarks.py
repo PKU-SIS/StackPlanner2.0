@@ -160,11 +160,19 @@ def extract_delivery(
 
 
 def _check_public_output_contract(state: dict, text: str) -> None:
-    from deerflow.sp.output_contract import output_contract_gaps
+    from deerflow.sp.output_contract import (
+        output_contract_gaps,
+        public_abstention_reason,
+    )
     from deerflow.sp.source_access import (
         public_audit_completion_gaps,
         source_access_gaps,
     )
+
+    if (reason := public_abstention_reason(state, text)) is not None:
+        raise DeliveryError(
+            "unfinished", f"explicit benchmark abstention: {reason[:512]}"
+        )
 
     gaps = output_contract_gaps(state, text)
     if gaps:

@@ -9,6 +9,13 @@ from string import Template
 
 from dcc_harness.data import PublicTask
 
+# Accept a standalone final verdict, not an answer template quoted in prose.
+# Earlier analysis may not contain a competing Answer marker.
+_NBA_FINAL_VERDICT_PATTERN = (
+    r"^(?:(?:(?![Aa][Nn][Ss][Ww][Ee][Rr][ \t]*:)[^\r\n])*\r?\n)*"
+    r"Answer: (?:False\.|True\. Illegal Operation: [A-Z]\. Problematic Team: [A-Z]\.)\s*$"
+)
+
 
 @lru_cache(maxsize=1)
 def _published_formats() -> tuple[tuple[str, dict], ...]:
@@ -126,10 +133,11 @@ def public_output_contract(task: PublicTask) -> dict:
         copy.deepcopy(matches[0])
         if matches
         else {
+            "allow_abstention": True,
             "output_parse_mode": "text",
             "output_schema": {
                 "type": "string",
-                "pattern": r"Answer: (?:False\.|True\. Illegal Operation: [A-Z]\. Problematic Team: [A-Z]\.)\s*$",
+                "pattern": _NBA_FINAL_VERDICT_PATTERN,
             },
         }
     )

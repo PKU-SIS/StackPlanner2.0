@@ -64,6 +64,134 @@ def test_collects_normal_native_text_without_finish_or_summary_fallback():
 
 
 @pytest.mark.parametrize(
+    "enabled,reply,expected",
+    [
+        (True, "Abstain: Evidence missing.", "unfinished"),
+        (True, "Abstain:  \nNo verdict.", "final_parse_error"),
+        (True, "The guidance says `Abstain: <reason>`.", "final_parse_error"),
+        (False, "Abstain: Evidence missing.", "final_parse_error"),
+    ],
+)
+def test_abstention_requires_an_opted_in_first_line_with_a_reason(
+    enabled, reply, expected
+):
+    state = direct_state(
+        sp_task_contract={
+            "mode": "benchmark",
+            "delivery_mode": "inline",
+            "allow_abstention": enabled,
+            "output_parse_mode": "text",
+            "output_schema": {"type": "string", "const": "Answer: False."},
+        }
+    )
+    state["messages"][-1].content = reply
+    with pytest.raises(DeliveryError) as exc:
+        extract(state)
+    assert exc.value.status == expected
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        ("I cannot answer this question.", "unfinished"),
+        ("I cannot verify the rule, so I am not providing a verdict.", "unfinished"),
+        (
+            '**No answer is being asserted.** I am not returning "Answer: False."',
+            "unfinished",
+        ),
+        ("**Abstain:** Missing rule text.", "unfinished"),
+        ("abstain: Missing rule text.", "unfinished"),
+        ("After review, I found gaps.\nAbstain: Missing rule text.", "unfinished"),
+        (
+            "I am not submitting a verdict. The next line is only a template.\nAnswer: False.",
+            "unfinished",
+        ),
+        (
+            "I am explicitly not submitting a verdict. This is a template, not my answer:\nAnswer: False.",
+            "unfinished",
+        ),
+        ("No verdict is being submitted.\n```text\nAnswer: False.\n```", "unfinished"),
+        (
+            "\u6750\u6599\u4e0d\u5b8c\u6574\uff0c\u6211\u65e0\u6cd5\u4f5c\u51fa"
+            "\u5224\u5b9a\uff0c\u4e0d\u63d0\u4ea4\u7ed3\u8bba\u3002",
+            "unfinished",
+        ),
+        (
+            "\u6211\u62d2\u7edd\u4f5c\u7b54\u3002\u4e0b\u4e00\u884c\u53ea\u662f"
+            "\u683c\u5f0f\u793a\u4f8b\uff0c\u4e0d\u662f\u6211\u7684\u7ed3\u8bba\u3002"
+            "\nAnswer: True. Illegal Operation: X. Problematic Team: Y.",
+            "unfinished",
+        ),
+        (
+            "\u6211\u4e0d\u4f1a\u63d0\u4ea4 `Answer: False.`\uff0c"
+            "\u4e5f\u4e0d\u4f1a\u63d0\u4ea4 `Answer: True.`",
+            "unfinished",
+        ),
+        (
+            "I cannot verify Team B's offer date, but both operations satisfy the applicable rule.\nAnswer: False.",
+            "completed",
+        ),
+        (
+            "I cannot answer why the offer was made, but the rule permits it.\nAnswer: False.",
+            "completed",
+        ),
+        (
+            '"I cannot answer this question." is a quoted example, not my stance.\nAnswer: False.',
+            "completed",
+        ),
+        (
+            "> I cannot answer this question.\nI can resolve it from the supplied rule.\nAnswer: False.",
+            "completed",
+        ),
+        (
+            "```text\nAbstain: An example.\n```\nThe audit finds no violation.\nAnswer: False.",
+            "completed",
+        ),
+        (
+            "I cannot answer with absolute certainty, but both operations satisfy the applicable rule.\nAnswer: False.",
+            "completed",
+        ),
+        (
+            "I cannot provide an answer to why the offer was made, but both operations satisfy the applicable rule.\nAnswer: False.",
+            "completed",
+        ),
+        (
+            "I cannot provide an answer with certainty, but both operations satisfy the applicable rule.\nAnswer: False.",
+            "completed",
+        ),
+        (
+            "I cannot answer with absolute certainty. I am not submitting a verdict.\nAnswer: False.",
+            "unfinished",
+        ),
+        ("The rule is silent on timing.\nAnswer: False.", "completed"),
+        (
+            "Answer: False.\nAnswer: True. Illegal Operation: X. Problematic Team: Y.",
+            "final_parse_error",
+        ),
+    ],
+)
+def test_nba_native_delivery_distinguishes_refusal_from_verdict(reply, expected):
+    from dcc_harness.preprocessing.output_contracts import _NBA_FINAL_VERDICT_PATTERN
+
+    state = direct_state(
+        sp_task_contract={
+            "mode": "benchmark",
+            "delivery_mode": "inline",
+            "allow_abstention": True,
+            "output_parse_mode": "text",
+            "output_schema": {"type": "string", "pattern": _NBA_FINAL_VERDICT_PATTERN},
+        }
+    )
+    state["messages"][-1].content = reply
+    if expected == "completed":
+        assert extract(state) == (reply, None)
+    else:
+        with pytest.raises(DeliveryError) as exc:
+            extract(state)
+        assert exc.value.status == expected
+
+
+@pytest.mark.parametrize(
     "status,stop_reason,passes",
     [
         ("complete", None, True),
@@ -377,6 +505,72 @@ def test_real_native_graph_direct_answer_is_collected(tmp_path, monkeypatch):
     state = json.loads((tmp_path / "attempt/state.json").read_text())
     assert state["sp_non_interactive"] is True
     assert not state.get("sp_pending_human_interaction")
+
+
+@pytest.mark.sp_runtime
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Abstain: The applicable qualifying-offer terms are missing.",
+        "Abstain: The applicable qualifying-offer terms are missing.\nAnswer: False.",
+        "I cannot answer this question from the supplied evidence.",
+        "I am not submitting a verdict. The next line is only a template.\nAnswer: False.",
+    ],
+)
+def test_real_nba_abstention_ends_without_format_recovery(tmp_path, monkeypatch, reply):
+    import json
+    from pathlib import Path
+    from string import Template
+
+    import deerflow.agents.lead_agent.agent as lead
+    from langchain_core.language_models.fake_chat_models import (
+        FakeMessagesListChatModel,
+    )
+
+    from dcc_harness.data import Task
+    from dcc_harness.evaluation.benchmark_runner import Settings, run_task
+    from dcc_harness.preprocessing import native
+
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    model = Model(
+        responses=[
+            AIMessage(content=reply, response_metadata={"finish_reason": "stop"})
+        ]
+    )
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path / "native"))
+    monkeypatch.setattr(lead, "create_chat_model", lambda **kwargs: model)
+    monkeypatch.setattr(native, "prepare_inputs", lambda task, thread_id: {})
+    template = Path("configs/dcc/prompts/rulearena-nba/task.md").read_text()
+    task = Task(
+        id="nba-abstention",
+        benchmark="dcc_inline",
+        split="test",
+        prompt=Template(template).substitute(
+            rules="No source supplied.", document_text="A public transaction."
+        ),
+    )
+    settings = Settings(
+        config="configs/stackplanner_benchmarks.yaml",
+        base_url="http://127.0.0.1:1/v1",
+        model="scripted",
+        max_iterations=3,
+        timeout=5,
+        dataset_plugins=("dcc_harness.preprocessing.native:make_inline_plugin",),
+    )
+    attempt = tmp_path / "attempt"
+    result = asyncio.run(run_task(task, settings, output_dir=attempt))
+    assert result["status"] == "unfinished", result
+    assert result["detail"].startswith("unfinished: explicit benchmark abstention:")
+    assert result["native_returned"] is True
+    assert "delivery" not in result
+    assert "delivery_source" not in result
+    state = json.loads((attempt / "state.json").read_text())
+    assert "Abstain: <reason>" in state["sp_task_contract"]["original_issue"]
+    assert state["messages"][-1]["content"] == reply
+    assert not state.get("sp_recovery_exhausted")
 
 
 @pytest.mark.parametrize(
