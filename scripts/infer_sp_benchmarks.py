@@ -207,6 +207,48 @@ def parser() -> argparse.ArgumentParser:
         help="Continue missing tasks only; recorded failures remain immutable",
     )
     p.add_argument(
+        "--enable-post-read-verification",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable bounded closed-loop post-read verification (default: enabled; pass --no-enable-post-read-verification for open-loop)",
+    )
+    p.add_argument(
+        "--monotonic-post-read-fallback",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Preserve completed source audit or deliverable when auxiliary post-read verification returns partial (default: enabled)",
+    )
+    p.add_argument(
+        "--max-post-read-verifications",
+        type=int,
+        default=2,
+        help="Maximum delegations permitted after the first complete source audit (default: 2)",
+    )
+    p.add_argument(
+        "--skip-empty-memory-preflight",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Omit mandatory turn-1 sp_recall_memory preflight on isolated benchmark runs (default: enabled)",
+    )
+    p.add_argument(
+        "--dedup-duplicate-query",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Deduplicate identical original_query and latest_user_input in subagent wire prompt (default: enabled)",
+    )
+    p.add_argument(
+        "--subagent-max-tokens",
+        type=int,
+        default=None,
+        help="Optional per-turn output token limit override for subagents (default: use config subagents.max_tokens_per_step = 4096)",
+    )
+    p.add_argument(
+        "--subagent-repetition-penalty",
+        type=float,
+        default=None,
+        help="Optional repetition penalty override for subagents on compatible endpoints (default: use config subagents.repetition_penalty = 1.05)",
+    )
+    p.add_argument(
         "--check-config",
         action="store_true",
         help="Offline tool/credential-presence check; no model request",
@@ -327,6 +369,13 @@ async def main_async(args) -> int:
         thinking=args.thinking,
         recover_qwen_tool_calls=args.recover_qwen_tool_calls,
         dataset_plugins=specs,
+        enable_post_read_verification=args.enable_post_read_verification,
+        monotonic_post_read_fallback=args.monotonic_post_read_fallback,
+        max_post_read_verifications=args.max_post_read_verifications,
+        skip_empty_memory_preflight=args.skip_empty_memory_preflight,
+        dedup_duplicate_query=args.dedup_duplicate_query,
+        subagent_max_tokens=args.subagent_max_tokens,
+        subagent_repetition_penalty=args.subagent_repetition_penalty,
     )
     from uuid import uuid4
 

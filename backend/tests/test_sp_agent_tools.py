@@ -123,11 +123,16 @@ def test_completed_public_text_audit_explains_unbound_finish_and_requires_direct
         state["sp_current_artifact_refs"] = {"generated_file": {"artifact_id": "incidental", "type": "generated_file", "run_id": "run", "virtual_path": "/mnt/user-data/outputs/audit.json", "metadata": {"completion_status": "complete"}}}
     request = _ModelRequestStub(tools=build_sp_control_tools(), state=state, messages=state["messages"])
     filtered = SPFinishAvailabilityMiddleware()._filter_request(request)
-    assert filtered.tools == []
+    assert [tool.name for tool in filtered.tools] == ["sp_delegate"]
     assert filtered.messages[-1].name == "sp_text_delivery_protocol"
     assert "sp_finish is not bound" in filtered.messages[-1].content
     assert "ordinary final assistant content" in filtered.messages[-1].content
     assert "control JSON" in filtered.messages[-1].content
+
+    open_loop = SPFinishAvailabilityMiddleware(enable_post_read_verification=False)._filter_request(request)
+    assert open_loop.tools == []
+    assert open_loop.messages[-1].name == "sp_text_delivery_protocol"
+    assert "no further control action is needed" in open_loop.messages[-1].content
 
 
 def test_public_source_coverage_without_a_completed_audit_still_requires_auditor():

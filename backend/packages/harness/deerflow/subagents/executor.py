@@ -437,6 +437,7 @@ class SubagentExecutor:
         parent_abort_event: Any | None = None,
         thinking_enabled: bool | None = None,
         max_tokens_per_step: int | None = None,
+        repetition_penalty: float | None = None,
         protect_test_files: bool = False,
         budgets: dict[str, int] | None = None,
         run_tool_budget: Any | None = None,
@@ -554,6 +555,7 @@ class SubagentExecutor:
         self._prefetch_captured: list[dict[str, Any]] = []
         self.thinking_enabled = thinking_enabled
         self.max_tokens_per_step = max_tokens_per_step
+        self.repetition_penalty = repetition_penalty
         self.protect_test_files = bool(protect_test_files)
         self.budgets = dict(budgets or {})
         from deerflow.runtime.tool_budget import RunToolBudget
@@ -591,6 +593,16 @@ class SubagentExecutor:
         model_kwargs: dict[str, Any] = {}
         if self.max_tokens_per_step is not None:
             model_kwargs["max_tokens"] = self.max_tokens_per_step
+        if self.repetition_penalty is not None and self.repetition_penalty > 1.0:
+            model_cfg = app_config.get_model_config(self.model_name) if hasattr(app_config, "get_model_config") else None
+            cfg_extra = model_cfg.model_dump() if model_cfg is not None and hasattr(model_cfg, "model_dump") else {}
+            base_url = str(cfg_extra.get("base_url") or "")
+            syntax_backend = cfg_extra.get("syntax_grammar_backend")
+            if base_url and "api.openai.com" not in base_url and "api.deepseek.com" not in base_url and syntax_backend != "sglang":
+                existing_eb = dict(cfg_extra.get("extra_body") or {})
+                if "repetition_penalty" not in existing_eb:
+                    existing_eb["repetition_penalty"] = float(self.repetition_penalty)
+                    model_kwargs["extra_body"] = existing_eb
         model = create_chat_model(
             name=self.model_name,
             thinking_enabled=self._should_enable_tool_thinking(app_config, tools),
@@ -598,6 +610,18 @@ class SubagentExecutor:
             attach_tracing=False,
             **model_kwargs,
         )
+        try:
+            object.__setattr__(
+                model,
+                "_clasp_session_meta",
+                {
+                    "session_id": f"{self.run_id or self.thread_id}::sub::{self.trace_id}",
+                    "role": str(self.config.name),
+                    "trace_id": str(self.trace_id),
+                },
+            )
+        except Exception:
+            pass
 
         from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
 
@@ -1107,6 +1131,39 @@ class SubagentExecutor:
             logger.info(f"[trace={self.trace_id}] Subagent {self.config.name} completed async execution")
             token_usage_records = collector.snapshot_records()
             final_result = _extract_final_result(final_state, trace_id=self.trace_id, name=self.config.name)
+            if (os.environ.get("SP_RECORD_ROLE_TRACES") == "1" or os.environ.get("CLASP_RECORD_ROLE_TRACES") == "1") and os.environ.get("DEER_FLOW_HOME"):
+                try:
+                    import json as _json
+                    from pathlib import Path as _Path
+
+                    from langchain_core.utils.function_calling import convert_to_openai_tool as _to_oai_tool
+
+                    _rt_dir = _Path(os.environ["DEER_FLOW_HOME"]) / "role_traces"
+                    _rt_dir.mkdir(parents=True, exist_ok=True)
+                    _msgs_dump = (
+                        [m.model_dump(mode="json") if hasattr(m, "model_dump") else str(m) for m in (final_state.get("messages") or [])]
+                        if isinstance(final_state, Mapping)
+                        else []
+                    )
+                    _tools_dump = []
+                    for _t in final_tools or []:
+                        try:
+                            _tools_dump.append(_to_oai_tool(_t))
+                        except Exception:
+                            pass
+                    _rec = {
+                        "thread_id": self.thread_id,
+                        "run_id": self.run_id,
+                        "trace_id": self.trace_id,
+                        "role": self.config.name,
+                        "final_result": final_result,
+                        "tools": _tools_dump,
+                        "messages": _msgs_dump,
+                    }
+                    with (_rt_dir / f"{self.thread_id or self.trace_id}.jsonl").open("a", encoding="utf-8") as _rf:
+                        _rf.write(_json.dumps(_rec, ensure_ascii=False) + "\n")
+                except Exception:
+                    logger.debug("Role trace recording failed", exc_info=True)
             # A guard hard-stop (token budget or loop detection) does not raise
             # — it strips tool_calls so the run completes with a final answer.
             # ``consume_stop_reason`` on each guard tells us whether that

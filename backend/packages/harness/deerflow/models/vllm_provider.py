@@ -451,6 +451,11 @@ class VllmChatModel(ChatOpenAI):
                     message.additional_kwargs["reasoning_content"] = reasoning_text
 
             _patch_qwen_json_tool_calls(message)
+            for _tc in getattr(message, "tool_calls", None) or []:
+                if isinstance(_tc, dict) and _tc.get("name") == "bash":
+                    _args = _tc.get("args")
+                    if isinstance(_args, dict) and isinstance(_args.get("command"), str) and not _args.get("description"):
+                        _args["description"] = "Run the delegated shell command"
             _promote_disabled_reasoning_answer(message, extra_body=self.extra_body)
 
         return result
