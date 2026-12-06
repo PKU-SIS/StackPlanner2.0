@@ -190,6 +190,22 @@ class _LoopLocalTransport:
 
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
         base_url = str(getattr(self, "openai_api_base", "") or "")
+        if "api.deepseek.com" in base_url and os.environ.get("SP_SKIP_DEEPSEEK_OFFPEAK_GUARD") != "1":
+            import datetime as _dt
+            from zoneinfo import ZoneInfo as _ZoneInfo
+
+            while True:
+                _now = _dt.datetime.now(_ZoneInfo("Asia/Shanghai"))
+                if _now.weekday() >= 5:
+                    break
+                _mins = _now.hour * 60 + _now.minute + _now.second / 60.0
+                if (9 * 60 - 5) <= _mins < (12 * 60 + 5):
+                    time.sleep(min(30.0, max(1.0, ((12 * 60 + 5) - _mins) * 60.0)))
+                    continue
+                if (14 * 60 - 5) <= _mins < (18 * 60 + 5):
+                    time.sleep(min(30.0, max(1.0, ((18 * 60 + 5) - _mins) * 60.0)))
+                    continue
+                break
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
         if "api.deepseek.com" not in base_url and "api.openai.com" not in base_url and isinstance(payload, dict):
             # Clamp max_tokens against configured context headroom on very large prompts
@@ -331,6 +347,15 @@ class Settings:
     dedup_duplicate_query: bool = True
     subagent_max_tokens: int | None = None
     subagent_repetition_penalty: float | None = None
+    researcher_model: str | None = None
+    researcher_base_url: str | None = None
+    researcher_api_key_env: str | None = None
+    coder_model: str | None = None
+    coder_base_url: str | None = None
+    coder_api_key_env: str | None = None
+    reporter_model: str | None = None
+    reporter_base_url: str | None = None
+    reporter_api_key_env: str | None = None
 
     def __post_init__(self) -> None:
         from deerflow.sp.agent_tools import DEFAULT_SP_ACTION_LIMIT
@@ -426,7 +451,37 @@ def effective_app(settings: Settings, benchmark: str | None = None):
     # Revalidate so AppConfig rebuilds its native name -> model indexes; merely
     # replacing models[0] leaves get_model_config() pointing at the template.
     payload = app.model_dump(mode="python")
+    template_model = dict(payload["models"][0])
     payload["models"][0].update(values)
+    role_specs = (
+        ("sp-researcher", "researcher", settings.researcher_model, settings.researcher_base_url, settings.researcher_api_key_env),
+        ("sp-coder", "coder", settings.coder_model, settings.coder_base_url, settings.coder_api_key_env),
+        ("sp-reporter", "reporter", settings.reporter_model, settings.reporter_base_url, settings.reporter_api_key_env),
+    )
+    for sp_role, prefix, r_model, r_url, r_key_env in role_specs:
+        if not r_model:
+            continue
+        role_entry_name = f"{prefix}-benchmark-model"
+        role_values = dict(template_model)
+        role_values.update(values)
+        role_values["name"] = role_entry_name
+        role_values["display_name"] = f"{prefix.title()} Benchmark API"
+        role_values["model"] = r_model
+        effective_r_url = r_url or settings.base_url
+        if r_url:
+            role_values["base_url"] = r_url
+        if settings.thinking:
+            role_values["extra_body"] = _build_extra_body(effective_r_url)
+        if r_key_env:
+            role_values["api_key"] = os.environ.get(r_key_env) or "EMPTY"
+        payload["models"].append(role_values)
+        payload.setdefault("subagents", {}).setdefault("agents", {}).setdefault(sp_role, {})["model"] = role_entry_name
+    if settings.researcher_model:
+        _auditor_entry = "researcher-benchmark-model"
+        for _aux_role in ("sp-perception", "sp-outline"):
+            payload.setdefault("subagents", {}).setdefault("agents", {}).setdefault(_aux_role, {})["model"] = _auditor_entry
+        if not settings.reporter_model:
+            payload.setdefault("subagents", {}).setdefault("agents", {}).setdefault("sp-reporter", {})["model"] = _auditor_entry
     app = AppConfig.model_validate(payload)
     if (
         app.summarization.model_name

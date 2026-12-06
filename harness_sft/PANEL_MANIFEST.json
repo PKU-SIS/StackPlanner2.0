@@ -1,0 +1,132 @@
+{
+  "panel_version": "v1",
+  "seed_salt": "harness-sft-clasp-panel-v1-20261126",
+  "clause": {
+    "train_full_count": 4025,
+    "val_full_count": 501,
+    "val_unique_base_contracts": 110,
+    "test_sealed_count": 500,
+    "val100_l1": {
+      "count": 100,
+      "by_category": {
+        "terminology": 17,
+        "structural": 16,
+        "ambiguity": 19,
+        "omission": 23,
+        "inconsistency": 25
+      },
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/clause/val100_l1/public/tasks.jsonl",
+      "private_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/clause/val100_l1/private/tasks.jsonl",
+      "public_sha256": "fbd5e814e26acc3d7266f08032315a0441a489555cfa79d718c1588f5a87ef96",
+      "private_sha256": "72d15655afe0cfae14a7c4c0ba53ac66ae396ccc5dae3447da7ef56c1544402c"
+    },
+    "canary20_l1": {
+      "count": 20,
+      "by_category": {
+        "terminology": 3,
+        "structural": 6,
+        "ambiguity": 4,
+        "omission": 3,
+        "inconsistency": 4
+      },
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/clause/canary20_l1/public/tasks.jsonl",
+      "private_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/clause/canary20_l1/private/tasks.jsonl",
+      "public_sha256": "f906b9ce3f61710329787448c69468658d6565099cf9153947d69d879932cf83",
+      "private_sha256": "f69b049ba231acb34ed01448b98b5b3d9d99854062c671283b75f9a6bc47abaa"
+    }
+  },
+  "finauditing_files": {
+    "source_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/finauditing-files-train-v1",
+    "test_sealed_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/finauditing-files-test-v1",
+    "test_sealed_count": 220,
+    "train_pure_files": {
+      "count": 758,
+      "by_subtask": {
+        "finauditing_finre": 302,
+        "finauditing_finmr": 228,
+        "finauditing_finsm": 228
+      },
+      "groups": 167,
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/finauditing_files/train_pure_files/public/tasks.jsonl",
+      "private_gold": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/finauditing_files/train_pure_files/private/gold.jsonl",
+      "evaluation_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/finauditing-files-train-v1",
+      "public_sha256": "86c2508ecf9d586037a9a4eb7a37582aea7d533d1d4b932712ab3497a50158f9",
+      "gold_sha256": "6345b873e1e4827f3dcda02f8e57f760f586d92a8801c19e47b3e1cc4a8d2279"
+    },
+    "val_files": {
+      "count": 124,
+      "by_subtask": {
+        "finauditing_finre": 50,
+        "finauditing_finmr": 38,
+        "finauditing_finsm": 36
+      },
+      "groups": 49,
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/finauditing_files/val_files/public/tasks.jsonl",
+      "private_gold": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/finauditing_files/val_files/private/gold.jsonl",
+      "evaluation_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/finauditing-files-train-v1",
+      "public_sha256": "9f6643316fbd2f2a7d22bc49bb9e71ecc4f0218859830bd15c1471a096eaccad",
+      "gold_sha256": "bf2567dcc5dc061f95b141f35b68194e8fca884a0c954e9504097f7ec04006f9"
+    },
+    "canary18_files": {
+      "count": 18,
+      "by_subtask": {
+        "finauditing_finre": 6,
+        "finauditing_finmr": 6,
+        "finauditing_finsm": 6
+      },
+      "groups": 15,
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/finauditing_files/canary18_files/public/tasks.jsonl",
+      "private_gold": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/finauditing_files/canary18_files/private/gold.jsonl",
+      "evaluation_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/finauditing-files-train-v1",
+      "public_sha256": "582d5bd71ac306d1751c90857cfe6ae51aca9ee758a2c466307c1e9d2280148c",
+      "gold_sha256": "a16a734f1c89a5de81b60e0ef70ab25d3e10f1938b5b71b32ac94b14e0a9d477"
+    }
+  },
+  "rulearena_nba": {
+    "source_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/rulearena-nba-80-20-v1/train",
+    "test_sealed_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/rulearena-nba-80-20-v1/test",
+    "test_sealed_count": 43,
+    "train_pure_inline": {
+      "count": 137,
+      "by_complexity": {
+        "0": 53,
+        "1": 59,
+        "2": 25
+      },
+      "groups": 118,
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/rulearena_nba/train_pure_inline/public/tasks.jsonl",
+      "private_gold": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/rulearena_nba/train_pure_inline/private/gold.jsonl",
+      "evaluation_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/rulearena-nba-80-20-v1/train",
+      "public_sha256": "e5e207bf8506a3d07fd8f108bd7f8975354c847a98caf73b0b7b7cb9c82d1a40",
+      "gold_sha256": "38b90cf5695e7c07377861df7f97639237aa8e445e7a4f75bd53aa99634ed899"
+    },
+    "dev_inline": {
+      "count": 36,
+      "by_complexity": {
+        "0": 12,
+        "1": 12,
+        "2": 12
+      },
+      "groups": 33,
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/rulearena_nba/dev_inline/public/tasks.jsonl",
+      "private_gold": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/rulearena_nba/dev_inline/private/gold.jsonl",
+      "evaluation_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/rulearena-nba-80-20-v1/train",
+      "public_sha256": "6d0e4511210b70bf6b7fc6a664650990a0a0d674f05ed7ed9ca3d985fae6e7fc",
+      "gold_sha256": "ddb206d58f914a8bd0572a75a180ace60d45cb419a4959e8e1ba1dea30c798ed"
+    },
+    "canary12_inline": {
+      "count": 12,
+      "by_complexity": {
+        "0": 4,
+        "1": 4,
+        "2": 4
+      },
+      "groups": 11,
+      "public_tasks": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/rulearena_nba/canary12_inline/public/tasks.jsonl",
+      "private_gold": "/data/pkuiti/qiuzh/harness-sft/datasets/panels/v1/rulearena_nba/canary12_inline/private/gold.jsonl",
+      "evaluation_bundle": "/data/pkuiti/qiuzh/harness-sft/datasets/rulearena-nba-80-20-v1/train",
+      "public_sha256": "d1b03c167366134ac02c4e17cc622843ef93630d0798ca54b27281a57b3c3018",
+      "gold_sha256": "766b630d21b5c00e1b940096e72268b8030fbfd24d05cda8d8ad9437d16b2005"
+    }
+  }
+}

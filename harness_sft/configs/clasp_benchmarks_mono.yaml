@@ -1,0 +1,73 @@
+# Canonical monotonic closed-loop runtime configuration for Harness-SFT (CLaSP Mod-1b)
+# Raises cumulative subagent token_budget from 2M to 8M so multi-pass verification on
+# 300+ line CUAD contracts does not prematurely trigger token_capped mid-write.
+config_version: 20
+log_level: info
+models:
+  - name: benchmark-model
+    display_name: Benchmark API (injected by CLI)
+    use: langchain_openai:ChatOpenAI
+    model: injected-by-cli
+    api_key: EMPTY
+    supports_thinking: true
+    supports_vision: false
+tool_groups:
+  - name: file:read
+  - name: file:write
+  - name: bash
+tools:
+  - name: ls
+    group: file:read
+    use: deerflow.sandbox.tools:ls_tool
+  - name: read_file
+    group: file:read
+    use: deerflow.sandbox.tools:read_file_tool
+  - name: glob
+    group: file:read
+    use: deerflow.sandbox.tools:glob_tool
+  - name: grep
+    group: file:read
+    use: deerflow.sandbox.tools:grep_tool
+  - name: write_file
+    group: file:write
+    use: deerflow.sandbox.tools:write_file_tool
+  - name: str_replace
+    group: file:write
+    use: deerflow.sandbox.tools:str_replace_tool
+  - name: bash
+    group: bash
+    use: deerflow.sandbox.tools:bash_tool
+sandbox:
+  use: deerflow.sandbox.local:LocalSandboxProvider
+  allow_host_bash: true
+  read_file_output_max_chars: 262144
+skills:
+  container_path: /mnt/skills
+memory:
+  enabled: false
+  injection_enabled: false
+summarization:
+  enabled: true
+subagents:
+  max_turns: 480
+  max_tokens_per_step: 4096
+  repetition_penalty: 1.05
+  token_budget:
+    enabled: true
+    max_tokens: 8000000
+    warn_threshold: 0.8
+    hard_stop_threshold: 1.0
+  agents:
+    sp-researcher:
+      max_turns: 480
+      max_tokens_per_step: 4096
+    sp-coder:
+      max_turns: 480
+      max_tokens_per_step: 4096
+    sp-reporter:
+      max_turns: 240
+      max_tokens_per_step: 8192
+      repetition_penalty: 1.0
+    sp-perception:
+      max_turns: 480
+      max_tokens_per_step: 4096

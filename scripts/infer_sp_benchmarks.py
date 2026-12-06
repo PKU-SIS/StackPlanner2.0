@@ -248,6 +248,10 @@ def parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional repetition penalty override for subagents on compatible endpoints (default: use config subagents.repetition_penalty = 1.05)",
     )
+    for _role in ("researcher", "coder", "reporter"):
+        p.add_argument(f"--{_role}-model", default=None, help=f"Optional model/LoRA override for sp-{_role}")
+        p.add_argument(f"--{_role}-base-url", type=endpoint, default=None, help=f"Optional base URL override for sp-{_role}")
+        p.add_argument(f"--{_role}-api-key-env", default=None, help=f"Optional API key env var override for sp-{_role}")
     p.add_argument(
         "--check-config",
         action="store_true",
@@ -376,6 +380,15 @@ async def main_async(args) -> int:
         dedup_duplicate_query=args.dedup_duplicate_query,
         subagent_max_tokens=args.subagent_max_tokens,
         subagent_repetition_penalty=args.subagent_repetition_penalty,
+        researcher_model=args.researcher_model,
+        researcher_base_url=args.researcher_base_url,
+        researcher_api_key_env=args.researcher_api_key_env,
+        coder_model=args.coder_model,
+        coder_base_url=args.coder_base_url,
+        coder_api_key_env=args.coder_api_key_env,
+        reporter_model=args.reporter_model,
+        reporter_base_url=args.reporter_base_url,
+        reporter_api_key_env=args.reporter_api_key_env,
     )
     from uuid import uuid4
 
