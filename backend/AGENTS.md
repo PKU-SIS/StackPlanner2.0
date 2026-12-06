@@ -1760,3 +1760,5 @@ sync/async HTTP, a complete four-line original with its actual beyond-EOF result
 and unchanged model-owned complete/partial/blocked outputs.
 
 `sp.output_contract.public_abstention_reason` is gated by an explicit inline benchmark contract. Central format recovery leaves eligible terminal abstentions visible for offline classification; native errors, hidden messages, truncated generations and actual tool calls retain their existing handling. The classifier ignores fenced/quoted examples and distinguishes uncertainty from explicitly withholding a verdict. This gate does not certify evidence or change non-opted-in workflows.
+
+Post-read verification and monotonic fallback must preserve the same opted-in terminal abstention gate as ordinary after-model handling; cover both synchronous and asynchronous hooks.

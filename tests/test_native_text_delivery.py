@@ -590,3 +590,49 @@ def test_unrecovered_qwen_protocol_is_not_a_native_text_delivery(text):
     with pytest.raises(DeliveryError) as error:
         extract(state)
     assert error.value.status == "protocol_error"
+
+
+@pytest.mark.parametrize("async_hook", [False, True])
+def test_nba_abstention_survives_post_read_verification(async_hook):
+    from deerflow.sp.agent_tools import SPFinishAvailabilityMiddleware
+    from deerflow.sp.memory import TaskMemoryStack
+    from dcc_harness.preprocessing.output_contracts import _NBA_FINAL_VERDICT_PATTERN
+
+    stack = TaskMemoryStack()
+    stack.append_observe(
+        "Sources read",
+        actor="researcher",
+        run_id="run-1",
+        metadata={"completion_status": "complete"},
+    )
+    stack.append_delegate(
+        "Verify the rule", run_id="run-1", metadata={"target_agent": "coder"}
+    )
+    stack.append_observe(
+        "Evidence insufficient",
+        actor="coder",
+        run_id="run-1",
+        metadata={"completion_status": "complete"},
+    )
+    state = direct_state(
+        sp_task_memory=stack.to_dict(),
+        sp_task_contract={
+            "mode": "benchmark",
+            "delivery_mode": "inline",
+            "allow_abstention": True,
+            "output_parse_mode": "text",
+            "output_schema": {"type": "string", "pattern": _NBA_FINAL_VERDICT_PATTERN},
+        },
+    )
+    state["messages"][-1].content = "Abstain: The qualifying-offer rule is missing."
+    middleware = SPFinishAvailabilityMiddleware()
+    assert middleware._post_read_verification_count(state) == 1
+    update = (
+        asyncio.run(middleware.aafter_model(state, None))
+        if async_hook
+        else middleware.after_model(state, None)
+    )
+    assert update is None
+    with pytest.raises(DeliveryError) as error:
+        extract(state)
+    assert error.value.status == "unfinished"

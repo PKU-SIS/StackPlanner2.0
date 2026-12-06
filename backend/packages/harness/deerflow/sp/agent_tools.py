@@ -1556,6 +1556,18 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
         )
         return additional_kwargs
 
+    @staticmethod
+    def _has_terminal_abstention(state: Mapping[str, Any]) -> bool:
+        messages = state.get("messages")
+        latest = messages[-1] if isinstance(messages, list) and messages else None
+        return (
+            isinstance(latest, AIMessage)
+            and not (latest.tool_calls or latest.invalid_tool_calls)
+            and not (latest.additional_kwargs.get("error_type") or latest.additional_kwargs.get("hide_from_ui"))
+            and latest.response_metadata.get("finish_reason") not in {"length", "content_filter", "tool_calls"}
+            and public_abstention_reason(state, latest.text) is not None
+        )
+
     @classmethod
     def _after_model_update(
         cls,
@@ -1568,14 +1580,8 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
 
         messages = state.get("messages")
         latest = messages[-1] if isinstance(messages, list) and messages else None
-        if (
-            isinstance(latest, AIMessage)
-            and not (latest.tool_calls or latest.invalid_tool_calls)
-            and not (latest.additional_kwargs.get("error_type") or latest.additional_kwargs.get("hide_from_ui"))
-            and latest.response_metadata.get("finish_reason") not in {"length", "content_filter", "tool_calls"}
-            and public_abstention_reason(state, latest.text) is not None
-        ):
-            # Leave this terminal non-answer visible for classification instead of repairing it.
+        if cls._has_terminal_abstention(state):
+            # Preserve the model's explicit non-answer instead of repairing it.
             return None
 
         contract_update = cls._output_contract_update(state)
@@ -1838,6 +1844,8 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
         return {"messages": [guarded]}
 
     def _monotonic_after_model_guard(self, state: AgentState, runtime: Any) -> dict[str, Any] | None:
+        if isinstance(state, Mapping) and self._has_terminal_abstention(state):
+            return None
         if (
             self._enable_post_read_verification
             and self._monotonic_post_read_fallback
