@@ -278,6 +278,16 @@ def test_native_revision_one_node_then_history_restore(tmp_path, monkeypatch):
     assert changes["kept_nodes"] == ["n3"] and changes["changed_nodes"] == ["n2"]
     assert file_manifest(tmp_path / "report/r1") == before
     store.verify(turn["turn_id"])
+    from deerflow.sp.report.turns.presentation import report_version_diff
+
+    diff = report_version_diff(ctx.state, user_id=get_effective_user_id(), thread_id="t1", version_id=turn["turn_id"])
+    assert diff["base_version_id"] == first_id
+    assert diff["version_id"] == turn["turn_id"]
+    assert any(line.startswith("-Seed body for n2.") or line.startswith("-Original n2") for line in diff["lines"])
+    assert any(line.startswith("+Updated n2 with comparison") for line in diff["lines"])
+    assert diff["added_lines"] > 0 and diff["removed_lines"] > 0
+    with pytest.raises(ReportValidationError):
+        report_version_diff(ctx.state, user_id=get_effective_user_id(), thread_id="t1", version_id="t9999")
     # Third turn restores a historical base while retaining another active edit.
     followup(ctx, text="Remove a condition but retain comparison", message_id="m3")
     with pytest.raises(ReportValidationError, match="fork"):
@@ -292,6 +302,7 @@ def test_native_revision_one_node_then_history_restore(tmp_path, monkeypatch):
     store.reuse(first_id, message_id="restore-old", raw_query="Restore the original accepted report")
     assert store.index()["head"] == turn["turn_id"]
     assert store.index()["active_version"] == first_id
+    assert report_version_diff(ctx.state, user_id=get_effective_user_id(), thread_id="t1", version_id=turn["turn_id"])["sha256"] == diff["sha256"]
     followup(ctx, text="A local edit after ExactReuse", message_id="m4")
     assert adapter.session(ctx.state, thread_id="t1")[2]["turn_id"] == first_id
 

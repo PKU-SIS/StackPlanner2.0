@@ -1069,6 +1069,21 @@ async def get_thread_report_dialogue(thread_id: str, request: Request) -> dict[s
         raise HTTPException(status_code=409, detail="Report dialogue state is unavailable") from None
 
 
+@router.get("/{thread_id}/report-dialogue/diff")
+@require_permission("threads", "read", owner_check=True, require_existing=True)
+async def get_thread_report_diff(thread_id: str, request: Request, version_id: str) -> dict[str, Any]:
+    """Read an accepted report version's Markdown difference from its base."""
+    from deerflow.sp.report.turns.presentation import report_version_diff
+
+    checkpoint_tuple = await get_checkpointer(request).aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+    state = (getattr(checkpoint_tuple, "checkpoint", {}) or {}).get("channel_values", {})
+    try:
+        return report_version_diff(state, user_id=get_effective_user_id(), thread_id=thread_id, version_id=version_id)
+    except Exception:  # noqa: BLE001 - do not disclose stored paths/private diagnostics
+        logger.warning("Unable to compare report versions for thread %s", sanitize_log_param(thread_id))
+        raise HTTPException(status_code=409, detail="Report comparison is unavailable") from None
+
+
 @router.get("/{thread_id}/report-view", response_model=ReportViewResponse)
 @require_permission("threads", "read", owner_check=True)
 async def get_thread_report_view(thread_id: str, request: Request) -> ReportViewResponse:

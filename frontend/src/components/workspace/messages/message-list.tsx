@@ -66,10 +66,15 @@ import {
   parseSubtaskResult,
 } from "@/core/tasks/subtask-result";
 import type { AgentThreadState } from "@/core/threads";
+import {
+  reportVersionForMessage,
+  type ReportDialogueView,
+} from "@/core/threads/report-dialogue";
 import { cn } from "@/lib/utils";
 
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
 import { CopyButton } from "../copy-button";
+import { ReportVersionDiff } from "../report-dialogue";
 import { ReportWriterPipeline } from "../report-writer-pipeline";
 import { useMaybeSidecar } from "../sidecar/context";
 import { Tooltip } from "../tooltip";
@@ -245,6 +250,7 @@ export function MessageList({
   testId,
   threadId,
   thread,
+  reportDialogue,
   paddingBottom = MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
   tokenUsageInlineMode = "off",
   hasMoreHistory,
@@ -264,6 +270,7 @@ export function MessageList({
   testId?: string;
   threadId: string;
   thread: BaseStream<AgentThreadState>;
+  reportDialogue?: ReportDialogueView | null;
   paddingBottom?: number;
   tokenUsageInlineMode?: TokenUsageInlineMode;
   hasMoreHistory?: boolean;
@@ -324,6 +331,13 @@ export function MessageList({
     [messages],
   );
   const groupedMessages = getMessageGroups(messages);
+  const lastAssistantByHuman = new Map<string, number>();
+  let currentHumanId: string | undefined;
+  groupedMessages.forEach((group, index) => {
+    if (group.type === "human") currentHumanId = group.messages.at(-1)?.id;
+    if (group.type === "assistant" && currentHumanId)
+      lastAssistantByHuman.set(currentHumanId, index);
+  });
   const latestHumanFromEnd = [...messages]
     .reverse()
     .findIndex((message) => message.type === "human");
@@ -804,6 +818,23 @@ export function MessageList({
                   | undefined
               )?.enabled,
             );
+            const reportVersion =
+              group.type === "assistant" &&
+              priorHuman?.id &&
+              lastAssistantByHuman.get(priorHuman.id) === groupIndex
+                ? reportVersionForMessage(reportDialogue, priorHuman?.id)
+                : undefined;
+            const reportNumber = reportVersion
+              ? (reportDialogue?.versions.findIndex(
+                  (version) => version.version_id === reportVersion.version_id,
+                ) ?? -1) + 1
+              : 0;
+            const baseNumber = reportVersion?.base_version_id
+              ? (reportDialogue?.versions.findIndex(
+                  (version) =>
+                    version.version_id === reportVersion.base_version_id,
+                ) ?? -1) + 1
+              : 0;
             const StepsContainer = foldReportSteps ? "details" : "div";
             const groupKey =
               group.id ?? `${group.type}-${groupIndex.toString()}`;
@@ -881,6 +912,23 @@ export function MessageList({
                       ),
                       group.id === latestAssistantGroupId,
                     )}
+                  {reportVersion && (
+                    <div
+                      className="bg-muted/30 mt-3 rounded-lg border px-3 py-2 text-xs"
+                      data-testid={`report-diff-${reportVersion.version_id}`}
+                    >
+                      <span className="text-muted-foreground mr-3">
+                        {locale === "zh-CN"
+                          ? `报告第 ${reportNumber} 版（相对第 ${baseNumber} 版）`
+                          : `Report ${reportNumber} (compared with ${baseNumber})`}
+                      </span>
+                      <ReportVersionDiff
+                        threadId={threadId}
+                        versionId={reportVersion.version_id}
+                        zh={locale === "zh-CN"}
+                      />
+                    </div>
+                  )}
                 </div>
               );
             } else if (group.type === "assistant:clarification") {

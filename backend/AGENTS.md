@@ -311,6 +311,10 @@ request-supplied paths/owners. Keep head, active version, current source-message
 turn status and native delivery creation separate. Preserve the original
 report-view/pipeline response and first-turn routing. No raw diagnostics/queries
 or host paths belong in status responses. See Gateway dialogue API notes.
+The authenticated `GET /api/threads/{thread_id}/report-dialogue/diff?version_id=t0002` reads the
+requested accepted report and its recorded accepted base, verifies both snapshots
+and final hashes, and returns a line diff of final Markdown. It is presentation
+only; it never changes native acceptance or report files.
 
 
 The real UI pilot is recorded in

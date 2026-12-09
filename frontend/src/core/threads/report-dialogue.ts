@@ -14,6 +14,8 @@ export type ReportDialogueView = {
   versions: {
     version_id: string;
     report_id: string;
+    base_version_id?: string | null;
+    message_id?: string;
     is_active: boolean;
     is_head: boolean;
   }[];
@@ -24,6 +26,30 @@ export type ReportDialogueView = {
     response_only: boolean;
   } | null;
 };
+
+export type ReportBodyDiff = {
+  base_version_id: string;
+  version_id: string;
+  base_sha256: string;
+  sha256: string;
+  lines: string[];
+  added_lines: number;
+  removed_lines: number;
+};
+
+/** Native accepted versions are bound to the human message that requested them. */
+export function reportVersionForMessage(
+  view: ReportDialogueView | null | undefined,
+  messageId: string | null | undefined,
+) {
+  if (!messageId) return undefined;
+  return view?.versions.find(
+    (version) =>
+      version.base_version_id &&
+      (version.message_id === messageId ||
+        version.message_id?.replace(/__user$/, "") === messageId),
+  );
+}
 
 /** A selection belongs to one thread; normal submissions retain their kwargs. */
 export function dialogueMessageKwargs(

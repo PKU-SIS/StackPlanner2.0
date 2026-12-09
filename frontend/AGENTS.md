@@ -154,7 +154,13 @@ Do not automatically bind every later user message just because a report exists.
 The projection also supplies the accepted active final path and canonical
 node/tree changes relative to that version's parent. The control downloads that
 exact path and labels the affected sections. These section labels are not a
-paragraph diff. File badges include report-owned `outputs/sp/outline/` and
+paragraph diff. Each accepted revision also exposes its source message ID. The
+chat message list attaches a final Markdown comparison to that turn's assistant
+reply and fetches `/report-dialogue/diff?version_id=...` when opened, with
+removals red and additions green. Older turn comparisons remain tied to their
+own accepted base after later edits and refresh. Diff lines wrap within the
+conversation card, including long unbroken text. The download remains clean.
+File badges include report-owned `outputs/sp/outline/` and
 `outputs/sp/research_observation/` paths when the same run has report files;
 ordinary mixed code runs retain their normal preview. Per-turn message tokens
 are labelled as visible-message usage, with subagent usage in the top summary.

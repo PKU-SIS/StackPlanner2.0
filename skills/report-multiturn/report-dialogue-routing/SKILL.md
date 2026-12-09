@@ -7,6 +7,15 @@ First-report total/chapter word budgets are historical in follow-ups. Do not
 add them to Writer tasks or ask for compression to fit them. Honor length or
 compression requested in the latest message, including an explicit report_length.
 
+For a clear edit of the active accepted report, make the applicable delegation
+below your first action. Do not start with sp_replan to record your routing
+decision: the accepted report is sealed, and the delegation prepares the copy.
+Use the active version and visible request without a preliminary memory lookup
+or inspection unless the user asks about history or the target is ambiguous.
+After Writer reports status="ready" and next_action="sp_finish", immediately
+call sp_finish with a concise delivery summary. Do not verify by querying the
+old version or delegate the edit again; its unchanged body is expected.
+
 Choose structure before choosing Writer. A new independent chapter/section
 AFTER an existing section (for example after the conclusion), or removal of an
 entire chapter/section, changes the Outline tree. Delegate directly with
@@ -95,12 +104,19 @@ Writer runs; active_version switches and accepted head stays unchanged.
 Restoring only part of an old version while retaining other edits is local_edit,
 not whole-version reuse. Writer can read historical sections for selective undo.
 
-For structural edits use direct Outline revise as above. If new evidence is
-needed, Outline registers native research gaps for Researcher. To prepare a complex follow-up, the optional legacy
-perception profile metadata={"report_profile":"git_agent",
-"report_operation":"patch"} can resolve requirements and prepare the copy;
-after its handoff delegate Outline report_task="revise". GitAgent does not write
-or dispatch. Do not use it merely to classify a simple edit or answer a question.
+For genuinely new evidence in an accepted report, the FIRST action is
+sp_delegate(target_agent="outline", metadata={"report_task":"revise"}). This
+prepares the follow-up copy and lets Outline register native research gaps.
+Use the registered IDs in the Researcher delegation's metadata.report_gap_ids;
+then send its results to Outline for consolidation. Preserve the requested
+edit anchor and unaffected content when handing off. A Researcher delegation
+without gap IDs is pre-research, valid only before the first outline exists.
+Do not attempt Researcher before Outline registers the gaps. For a complex
+follow-up that needs requirement reconciliation, the optional legacy perception
+profile metadata={"report_profile":"git_agent",
+"report_operation":"patch"} can instead prepare it; after its handoff delegate
+Outline report_task="revise". GitAgent does not write or dispatch. Do not use it
+merely to classify a simple edit or answer a question.
 
 The selected accepted body plus latest edit defines current requirements; do not
 reintroduce withdrawn requirements from old chat or task memory. Original chat

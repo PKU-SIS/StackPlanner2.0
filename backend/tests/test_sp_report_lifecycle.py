@@ -1225,3 +1225,44 @@ def test_returned_research_scopes_structured_submission_and_one_source_correctio
     assert config.bound_outline_source_correction is True
     assert "write_file" not in config.finalize_keep_tools
     assert not base.bound_outline_source_correction
+
+
+def test_followup_research_consolidation_names_only_unapplied_decisions(tmp_path):
+    ctx = _context(_state(tmp_path))
+    _start(ctx)
+    gap_id = _register_gap(ctx, "a-gap")["registered"][0]["gap_id"]
+    action, task = _delegate(ctx, "a-plan", "outline", {"report_task": "plan"})
+    assert _accept_outline(ctx, action, task, _tree(gap_ids=[gap_id])).error is None
+    assert _research(ctx, "a-research", [gap_id]).error is None
+    ledger = ReportLedger.load_for_context(hooks.report_context(ctx.state))
+    ledger.payload["dialogue_turn"] = {"turn_id": "t0002"}
+    ledger.save()
+
+    _, task = _delegate(ctx, "a-followup-consolidate", "outline", {"report_task": "revise"})
+    packet = task.context_refs["report_packet"]
+    assert packet["unapplied_input_ids"] == []
+    instruction = packet["delivery"]["instruction"]
+    assert "submit user_decisions=[] exactly" in instruction
+    assert "do not repeat a historical chapter deletion" in instruction
+    assert "Current canonical draft node IDs=[]" in instruction
+    assert "keep_nodes/rewrite_nodes/drop_nodes and cover exactly these IDs once" in instruction
+    assert "submit tree.draft_dispositions=[]" in instruction
+
+
+def test_followup_outline_packet_names_current_input_and_tree_ids(tmp_path):
+    ctx = _context(_state(tmp_path))
+    _start(ctx)
+    action, task = _delegate(ctx, "a-plan", "outline", {"report_task": "plan"})
+    assert _accept_outline(ctx, action, task, _tree(gap_ids=[])).error is None
+    ledger = ReportLedger.load_for_context(hooks.report_context(ctx.state))
+    ledger.payload["dialogue_turn"] = {"turn_id": "t0002"}
+    ledger.save()
+
+    _, task = _delegate(ctx, "a-followup-outline", "outline", {"report_task": "revise"})
+    instruction = task.context_refs["report_packet"]["delivery"]["instruction"]
+    assert "Current unapplied input IDs=[]" in instruction
+    assert "Current tree node IDs=" in instruction
+    assert "Current canonical draft node IDs=[]" in instruction
+    assert "container nodes and new nodes are excluded" in instruction
+    assert "removed_node_ids may contain only IDs from this list" in instruction
+    assert "Register new research gaps without inventing IDs" in instruction

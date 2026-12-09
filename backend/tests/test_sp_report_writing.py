@@ -1043,6 +1043,10 @@ def test_relaxed_writer_acceptance_still_requires_a_valid_assigned_file(tmp_path
     response = _accept_writer(ctx, action, task, result)
 
     assert response.next_step == "error_recoverable"
+    if problem == "missing":
+        assert "result_status=completed" in (response.error or "")
+        assert "summary_chars=" in (response.error or "")
+        assert "created_paths=0" in (response.error or "")
     assert not ReportLedger.load_for_context(hooks.report_context(ctx.state)).payload["drafts"]
 
 
@@ -1198,3 +1202,27 @@ def test_writer_warning_override_is_scoped_to_report_writer(tmp_path):
     ordinary, _, role = hooks.configure_report_subagent(replace(task, metadata={}), state=ctx.state, available_tools=tools, subagent_config=base)
     assert scoped.loop_warning_instruction and base.loop_warning_instruction is None
     assert ordinary is base and role is None
+
+
+def test_followup_writer_receives_current_edit_and_allocated_node_share(tmp_path):
+    from langchain_core.tools import StructuredTool
+
+    from deerflow.subagents.config import SubagentConfig
+
+    ctx = _context(tmp_path)
+    proposal = _tree(write_requests=[{"key": "w-n2", "node_ids": ["n2"], "feedback_wanted": False}])
+    target = next(n for n in proposal["nodes"] if n["node_id"] == "n2")
+    target.setdefault("constraints", {})["approx_chars"] = 180
+    assert _outline(ctx, proposal).error is None
+    _, task, _ = _writer_action(ctx, "w-n2")
+    tools = [StructuredTool.from_function(lambda path, content: "OK", name="write_file", description="Save a draft")]
+    base = SubagentConfig(name="reporter", description="test")
+    original, _, _ = hooks.configure_report_subagent(task, state=ctx.state, available_tools=tools, subagent_config=base)
+    assert "<current-followup-writing-scope>" not in original.system_prompt
+    ledger = ReportLedger.load_for_context(hooks.report_context(ctx.state))
+    ledger.payload["dialogue_turn"] = {"resolved_query": "Only add a short chapter, 500 characters total."}
+    ledger.save()
+    followup, _, _ = hooks.configure_report_subagent(task, state=ctx.state, available_tools=tools, subagent_config=base)
+    assert '"approx_chars": 180' in followup.system_prompt
+    assert "Only add a short chapter, 500 characters total." in followup.system_prompt
+    assert "<current-followup-writing-scope>" in followup.system_prompt

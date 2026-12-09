@@ -1,15 +1,140 @@
 "use client";
 
 import { DownloadIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { downloadArtifact } from "@/core/artifacts/download";
 import { artifactDownloadURL, urlOfArtifact } from "@/core/artifacts/utils";
+import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   dialogueOutcome,
+  type ReportBodyDiff,
   type ReportDialogueView,
 } from "@/core/threads/report-dialogue";
+
+export function reportDiffLineClass(line: string) {
+  if (line.startsWith("+") && !line.startsWith("+++"))
+    return "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200";
+  if (line.startsWith("-") && !line.startsWith("---"))
+    return "bg-red-500/15 text-red-800 dark:text-red-200";
+  if (line.startsWith("@@"))
+    return "bg-sky-500/10 text-sky-800 dark:text-sky-200";
+  return "text-foreground";
+}
+
+export function ReportVersionDiff({
+  threadId,
+  versionId,
+  zh,
+}: {
+  threadId: string;
+  versionId: string;
+  zh: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [diff, setDiff] = useState<ReportBodyDiff | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setDiff(null);
+    setError(false);
+    void fetch(
+      `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/report-dialogue/diff?version_id=${encodeURIComponent(versionId)}`,
+      {
+        credentials: "include",
+        signal: controller.signal,
+      },
+    )
+      .then((response) => {
+        if (!response.ok) throw new Error("Report comparison unavailable");
+        return response.json() as Promise<ReportBodyDiff>;
+      })
+      .then((value) => {
+        if (!controller.signal.aborted && value.version_id === versionId)
+          setDiff(value);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
+      });
+    return () => controller.abort();
+  }, [open, threadId, versionId]);
+  return (
+    <>
+      <button
+        type="button"
+        className="text-primary font-medium underline-offset-2 hover:underline"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {open
+          ? zh
+            ? "收起正文改动"
+            : "Hide report changes"
+          : zh
+            ? "查看正文改动（红删绿增）"
+            : "View report changes (red removed, green added)"}
+      </button>
+      {open && (
+        <div
+          className="mt-2 flex min-w-0 flex-col gap-2"
+          data-testid="report-body-diff"
+        >
+          {error ? (
+            <p role="alert">
+              {zh ? "暂时无法读取版本差异" : "Could not load version changes"}
+            </p>
+          ) : !diff ? (
+            <p role="status">{zh ? "正在读取版本差异…" : "Loading changes…"}</p>
+          ) : (
+            <>
+              <p className="text-muted-foreground text-xs">
+                {diff.base_version_id} → {diff.version_id} ·{" "}
+                <span className="text-red-700 dark:text-red-300">
+                  −{diff.removed_lines}
+                </span>{" "}
+                /{" "}
+                <span className="text-emerald-700 dark:text-emerald-300">
+                  +{diff.added_lines}
+                </span>{" "}
+                {zh ? "行" : "lines"}
+              </p>
+              <p className="text-muted-foreground text-xs">
+                {zh
+                  ? "红色为上一版删除的正文，绿色为本版新增的正文。下载仍是未标记的正式报告。"
+                  : "Red lines were removed; green lines were added. The download is the clean final report."}
+              </p>
+              <div
+                className="bg-background max-h-[420px] min-h-0 min-w-0 overflow-y-auto rounded border"
+                role="region"
+                aria-label={zh ? "报告正文差异" : "Report body diff"}
+              >
+                {diff.lines.length === 0 ? (
+                  <p className="p-3 text-sm">
+                    {zh ? "正文没有变化" : "No body changes"}
+                  </p>
+                ) : (
+                  <div className="w-full min-w-0 font-mono text-xs leading-5">
+                    {diff.lines.map((line, index) => (
+                      <div
+                        key={index}
+                        className={`px-3 [overflow-wrap:anywhere] whitespace-pre-wrap ${reportDiffLineClass(line)}`}
+                      >
+                        {line || " "}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
 
 export function ReportDialogueControl({
   threadId,

@@ -6,6 +6,125 @@ import {
   mockLangGraphAPI,
 } from "./utils/mock-api";
 
+test("each accepted report turn shows its own red and green changes after refresh", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Edited report",
+        messages: [
+          { id: "h1", type: "human", content: "Generate report" },
+          { id: "a1", type: "ai", content: "Original report delivered" },
+          { id: "h2", type: "human", content: "First edit" },
+          { id: "a2", type: "ai", content: "Report 2 delivered" },
+          { id: "h3", type: "human", content: "Second edit" },
+          { id: "a3", type: "ai", content: "Report 3 delivered" },
+        ],
+      },
+    ],
+  });
+  await page.route("**/api/threads/*/report-view", (route) =>
+    route.fulfill({ json: { report_view: null } }),
+  );
+  await page.route("**/api/threads/*/report-dialogue", (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        binding: { enabled: true, report_id: "r3" },
+        head_version_id: "t0003",
+        active_version_id: "t0003",
+        active_final_path: "/mnt/user-data/outputs/report/r3/final/report-3.md",
+        versions: [
+          {
+            version_id: "t0001",
+            report_id: "r1",
+            is_active: false,
+            is_head: false,
+          },
+          {
+            version_id: "t0002",
+            report_id: "r2",
+            base_version_id: "t0001",
+            message_id: "h2",
+            is_active: false,
+            is_head: false,
+          },
+          {
+            version_id: "t0003",
+            report_id: "r3",
+            base_version_id: "t0002",
+            message_id: "h3",
+            is_active: true,
+            is_head: true,
+          },
+        ],
+        current_turn: null,
+      },
+    }),
+  );
+  await page.route(
+    "**/api/threads/*/report-dialogue/diff?version_id=*",
+    (route) =>
+      route.fulfill({
+        json: {
+          base_version_id: route.request().url().includes("t0002")
+            ? "t0001"
+            : "t0002",
+          version_id: route.request().url().includes("t0002")
+            ? "t0002"
+            : "t0003",
+          base_sha256: "old",
+          sha256: "new",
+          added_lines: 1,
+          removed_lines: 1,
+          lines: [
+            "--- t0001",
+            "+++ t0002",
+            "@@ -1 +1 @@",
+            "-Old paragraph",
+            "+New paragraph",
+            `+${"A".repeat(320)}`,
+          ],
+        },
+      }),
+  );
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await expect(page.getByTestId("report-diff-t0001")).toHaveCount(0);
+  await expect(
+    page
+      .getByTestId("report-dialogue-control")
+      .getByRole("button", { name: /View report changes/ }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("report-diff-t0002")).toBeVisible();
+  await expect(page.getByTestId("report-diff-t0003")).toBeVisible();
+  await page
+    .getByTestId("report-diff-t0002")
+    .getByRole("button", { name: /View report changes/ })
+    .click();
+  const diff = page.getByTestId("report-body-diff");
+  await expect(diff.getByText("-Old paragraph")).toHaveClass(/text-red/);
+  await expect(diff.getByText("+New paragraph")).toHaveClass(/text-emerald/);
+  const body = diff.getByRole("region", { name: "Report body diff" });
+  await expect
+    .poll(() =>
+      body.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth + 1,
+      ),
+    )
+    .toBe(true);
+  await page.reload();
+  await page
+    .getByTestId("report-diff-t0003")
+    .getByRole("button", { name: /View report changes/ })
+    .click();
+  await expect(
+    page.getByTestId("report-body-diff").getByText("+New paragraph"),
+  ).toBeVisible();
+});
+
 test("report opt-in is explicit through actual composer submission", async ({
   page,
 }, testInfo) => {

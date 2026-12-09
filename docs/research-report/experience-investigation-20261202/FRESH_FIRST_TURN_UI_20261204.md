@@ -1,6 +1,6 @@
 # 新会话首轮报告页面复测（2026-12-04）
 
-实例：本 checkout 的 `http://123.59.6.243:2127`。自动化浏览器使用本地测试账号，新建会话并提交一次，没有复用或导入旧报告；用户本人未手动操作这轮。页面：[打开新报告会话](http://123.59.6.243:2127/workspace/chats/f98010ef-92bf-4998-b377-e025676f4167)。原始页面记录见 [FRESH_FIRST_TURN_UI_RESULT.json](FRESH_FIRST_TURN_UI_RESULT.json)。
+实例：本 checkout 的 `http://123.59.6.243:2127`。自动化浏览器使用本地测试账号，新建会话并提交一次，没有复用或导入旧报告；用户本人未手动操作这轮。页面：[打开新报告会话](http://123.59.6.243:2127/workspace/chats/f98010ef-92bf-4998-b377-e025676f4167)。原始页面记录见 FRESH_FIRST_TURN_UI_RESULT.json（附件已清理）。
 
 ## 输入与结果
 
@@ -16,7 +16,7 @@ run `73b0b12d-196e-4925-a575-8d8b4276ce15`，状态 `success`，约 317 秒（�
 
 `workspace-changes` 接口返回 `available=true`、**57 个新建文件**、`+18720/-0`，包含 `outputs/report/` 与报告流程文件；这些是保存文件与版本副本的行数，不是正文修改处数。交付当下及重新打开页面后，默认视图均只有 **1 张** `Report files` 折叠卡、**0 条**可见 `outputs/report/` 文件路径。点击 `View changes` 后，侧栏能看到“57 files”和完整文件清单。旧问题“首轮文件明细直接铺满聊天”在这个真实首轮没有复现。
 
-截图：[交付时](ui-fresh-first-turn-before-refresh.png)、[刷新后](ui-fresh-first-turn-after-refresh.png)、[展开文件明细](ui-fresh-first-turn-details.png)。测试机缺中文字形，截图里的汉字显示方框；这不说明用户浏览器也有同样问题。
+截图：交付时（附件已清理）、刷新后（附件已清理）、展开文件明细（附件已清理）。测试机缺中文字形，截图里的汉字显示方框；这不说明用户浏览器也有同样问题。
 
 ## 仍可见的页面问题
 

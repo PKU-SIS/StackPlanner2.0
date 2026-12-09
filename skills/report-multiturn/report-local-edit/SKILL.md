@@ -26,9 +26,17 @@ Match the user's requested scope and output shape before drafting:
   summary. Keep other additions and still-valid earlier edits.
 - “Add citations” means attach supporting saved citations to the requested
   claims, with only wording changes needed for support; avoid a source-by-source
-  essay. Missing new evidence needs Central coordination, not invented sources.
+  essay. Put each source marker at most once beside a given claim: never produce
+  adjacent duplicates such as [S1][S1] or repeat the same marker in a citation
+  group. If one saved source supports several mechanisms, explain which part
+  supports each mechanism without stacking identical markers. Missing new
+  evidence needs Central coordination, not invented sources.
 - “Restructure this part” permits rearranging and rewriting that part. It is
   not permission to rewrite neighboring parts or rename unrelated headings.
+  When the user asks for three checks/items, including a restructure of an
+  existing inline list, render three separate numbered Markdown list items.
+  Put each requested opening label first in its item. Do not bury three checks
+  inside one long paragraph using “其一/其二/其三”.
 
 Use the smallest coherent replacement that fulfills the request. Read enough
 context to locate its boundaries, but include unaffected text verbatim if it

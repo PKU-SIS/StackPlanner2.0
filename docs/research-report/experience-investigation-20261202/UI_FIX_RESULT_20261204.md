@@ -16,7 +16,7 @@
 
 ## 真实多轮回归
 
-会话：[打开测试页面](http://123.59.6.243:2127/workspace/chats/report-structure-20261202-dc0ad7b2)。测试前活动版本为 t0005/r7，对应 `report-5.md`，SHA-256 `312d4ec56652459b1206f17a635724a3a64084c3f1d8875bf69e5c197e83d8ce`。原 C5 失败轮 t0006 未进入版本 head。实际 Query、页面自动化结果和 SHA 另存于 [UI_SMOKE_RESULT.json](UI_SMOKE_RESULT.json)。
+会话：[打开测试页面](http://123.59.6.243:2127/workspace/chats/report-structure-20261202-dc0ad7b2)。测试前活动版本为 t0005/r7，对应 `report-5.md`，SHA-256 `312d4ec56652459b1206f17a635724a3a64084c3f1d8875bf69e5c197e83d8ce`。原 C5 失败轮 t0006 未进入版本 head。实际 Query、页面自动化结果和 SHA 另存于 UI_SMOKE_RESULT.json（附件已清理）。
 
 | 轮次 | 固定 Query | 实际结果 | 正文与版本核对 |
 | --- | --- | --- | --- |
@@ -28,14 +28,14 @@
 
 ### 事件持久化补测
 
-为核对**服务重启后的刷新**，在同一独立测试会话再提交一轮固定 Query：“只在当前报告‘维护与治理成本’2.2 的‘作者判断（建议）’段最后追加一句‘该复核记录由治理负责人归档。’。其他正文、标题和引用原样保留，不检索。”实际提交原文（中文双引号）保存在 [UI_SMOKE_RESULT.json](UI_SMOKE_RESULT.json)。run `30ec614b-6454-4004-bd36-55cabeaf23e8`、t0010/r11 accepted，页面约 13.3 秒、39,093 总 token。t0008/r10→t0010/r11 只在 2.2 增加该句，仅 n7 canonical SHA 改；新 `report-8.md` SHA-256 为 `1b49d8e851ab701f46a483f4ea05c37f0fd7fa64f14969b20ec534067c95e620`。
+为核对**服务重启后的刷新**，在同一独立测试会话再提交一轮固定 Query：“只在当前报告‘维护与治理成本’2.2 的‘作者判断（建议）’段最后追加一句‘该复核记录由治理负责人归档。’。其他正文、标题和引用原样保留，不检索。”实际提交原文（中文双引号）保存在 UI_SMOKE_RESULT.json（附件已清理）。run `30ec614b-6454-4004-bd36-55cabeaf23e8`、t0010/r11 accepted，页面约 13.3 秒、39,093 总 token。t0008/r10→t0010/r11 只在 2.2 增加该句，仅 n7 canonical SHA 改；新 `report-8.md` SHA-256 为 `1b49d8e851ab701f46a483f4ea05c37f0fd7fa64f14969b20ec534067c95e620`。
 
-本地 SQLite 的该 run 保留 26 条事件，其中一条工作区变更事件。重启**本 checkout 的 Gateway** 后，`workspace-changes` 接口仍返回 `available=true`、200 条文件明细；浏览器重新打开会话，默认只显示一张 `Report files` 摘要卡，当前版本 8 和 `report-8.md` 下载入口仍在。截图：[重启后页面](ui-persistent-files-after-restart.png)。旧 run 的接口仍返回 `available=false`，原因是先前内存存储已随重载消失，而非本次 UI 折叠逻辑失效。
+本地 SQLite 的该 run 保留 26 条事件，其中一条工作区变更事件。重启**本 checkout 的 Gateway** 后，`workspace-changes` 接口仍返回 `available=true`、200 条文件明细；浏览器重新打开会话，默认只显示一张 `Report files` 摘要卡，当前版本 8 和 `report-8.md` 下载入口仍在。截图：重启后页面（附件已清理）。旧 run 的接口仍返回 `available=false`，原因是先前内存存储已随重载消失，而非本次 UI 折叠逻辑失效。
 
 ## 页面与测试证据
 
-- [改稿第 1 轮刷新截图](ui-smoke-turn-1.png)、[第 2 轮刷新截图](ui-smoke-turn-2.png)、[只读后重新打开截图](ui-smoke-read-only.png)。截图环境缺中文字体，中文显示方框；英文状态、版本、文件名和文件卡仍可核对。
-- [失败后修复页面截图](ui-after-structure.png)显示旧版保留且下载入口指向 `report-5.md`。实际点击当前报告按钮下载 `report-7.md`，SHA 与 r10 终稿一致。
+- 改稿第 1 轮刷新截图（附件已清理）、第 2 轮刷新截图（附件已清理）、只读后重新打开截图（附件已清理）。截图环境缺中文字体，中文显示方框；英文状态、版本、文件名和文件卡仍可核对。
+- 失败后修复页面截图（附件已清理）显示旧版保留且下载入口指向 `report-5.md`。实际点击当前报告按钮下载 `report-7.md`，SHA 与 r10 终稿一致。
 - 后端 `test_sp_report_turns.py`：23 项通过；前端 `pnpm check` 通过，报告控件单元测试 3 项通过；Playwright `report-dialogue.spec.ts` 与 `workspace-changes.spec.ts` 合跑 6 项通过，包含空聊天继承进度和报告委派角色摘要用例。一次尝试将 mock E2E 指向有登录的真实 3201 端口，因 mock 测试没有登录而失败；改用测试配置自带的无认证服务后全部 6 项通过。另一次只读轮浏览器 `page.reload()` 等待 `load` 超时；重新打开同一页面后状态正确，未重发 Query。一次事件持久化补测在登录页等待跳转超时，未提交请求；改用同一账户通过登录 API 建立浏览器会话后只提交一次 t0010。
 - 真实浏览器只读检查显示当前版本 8、`report-8.md` 下载按钮、一张默认折叠的 `Report files` 卡，并在任务组中显示 Outline 和 Writer；这次检查没有提交模型请求。
 

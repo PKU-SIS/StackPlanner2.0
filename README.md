@@ -1059,6 +1059,9 @@ Normal Gateway run submissions preserve the explicit message binding. The read-o
 the latest bound message outcome, separately from native delivery status.
 The ordinary chat page offers an off-by-default “Continue this report” checkbox
 and displays the active version and turn outcome.
+Each accepted revision has “View report changes” inside its conversation turn.
+It compares that turn's final Markdown with its accepted base version: removed
+lines appear red and added lines green. The download remains the clean final report.
 See [Gateway dialogue API](docs/research-report/GATEWAY_DIALOGUE_API_20261124.md).
 Report follow-ups keep a client message ID across transport retries. Full snapshot
 file lists open on demand instead of appearing as hundreds of inline edits.

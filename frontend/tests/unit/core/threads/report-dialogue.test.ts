@@ -3,6 +3,7 @@ import { expect, test } from "@rstest/core";
 import {
   dialogueMessageKwargs,
   dialogueOutcome,
+  reportVersionForMessage,
   type ReportDialogueView,
 } from "@/core/threads/report-dialogue";
 
@@ -19,6 +20,20 @@ test("opt-in defaults off and never crosses threads; attachments survive", () =>
     ...original,
     report_dialogue: selection.binding,
   });
+});
+
+test("each report version belongs to its source message, including the host user suffix", () => {
+  const view = {
+    versions: [
+      { version_id: "t0001", message_id: "origin:r1", base_version_id: null },
+      { version_id: "t0002", message_id: "h2", base_version_id: "t0001" },
+      { version_id: "t0003", message_id: "h3__user", base_version_id: "t0002" },
+    ],
+  } as ReportDialogueView;
+  expect(reportVersionForMessage(view, "h2")?.version_id).toBe("t0002");
+  expect(reportVersionForMessage(view, "h3")?.version_id).toBe("t0003");
+  expect(reportVersionForMessage(view, "origin:r1")).toBeUndefined();
+  expect(reportVersionForMessage(view, "unrelated")).toBeUndefined();
 });
 
 test("read-only and failed outcomes never appear as report delivery", () => {

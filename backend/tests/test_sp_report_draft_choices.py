@@ -52,6 +52,12 @@ def test_drop_only_for_explicitly_removed_node():
     assert result["draft_dispositions"][1]["action"] == "drop"
 
 
+def test_choice_error_names_missing_and_expired_draft_nodes():
+    ledger, tree = fixture()
+    with pytest.raises(ReportValidationError, match=r"missing=\['n2'\]; extra=\['n8'\]; current=\['n1', 'n2'\]"):
+        serialize_draft_choices(tree, ledger, keep_nodes=["n1"], rewrite_nodes=["n8"], drop_nodes=[], reason="Current edit")
+
+
 def test_compact_revision_cannot_bypass_explicit_choices_but_legacy_is_unchanged():
     from deerflow.sp.report.submit_outline import _apply_node_choices
 

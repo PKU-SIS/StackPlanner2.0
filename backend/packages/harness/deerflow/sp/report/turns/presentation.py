@@ -1,5 +1,8 @@
 """Read-only dialogue projection. No lazy freezing, activation or publication."""
 
+import difflib
+import hashlib
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -7,6 +10,55 @@ from deerflow.sp.report import store as native
 from deerflow.sp.report.ledger import ReportValidationError
 from deerflow.sp.report.turns.adapter import opted_request
 from deerflow.sp.report.turns.store import ReportTurnStore
+
+
+def report_version_diff(state, *, user_id, thread_id, version_id):
+    """Compare one accepted final Markdown with its recorded accepted base."""
+    if not isinstance(state, Mapping) or not state.get("thread_data"):
+        raise ReportValidationError("report dialogue unavailable")
+    outputs = native.outputs_path_from_state(state)
+    store = ReportTurnStore(outputs, user_id=user_id, thread_id=thread_id)
+    index = store.index()
+    if not re.fullmatch(r"t[0-9]{4,}", version_id) or version_id not in index["versions"]:
+        raise ReportValidationError("accepted report version unavailable")
+    base_id = index["versions"][version_id].get("base_version_id")
+    if base_id not in index["versions"]:
+        raise ReportValidationError("report version has no accepted base version")
+
+    def final_text(version_id):
+        store.verify(version_id)
+        ref = index["versions"][version_id]
+        ledger = store._accepted(store._paths(ref["report_id"]))
+        final = ledger.payload["final_report"]
+        path = Path(final["path"])
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != final["sha256"]:
+            raise ReportValidationError("final report checksum mismatch")
+        if len(data) > 2_000_000:
+            raise ReportValidationError("report is too large to compare")
+        return data.decode("utf-8"), final["sha256"]
+
+    base_text, base_sha = final_text(base_id)
+    current_text, current_sha = final_text(version_id)
+    lines = list(
+        difflib.unified_diff(
+            base_text.splitlines(),
+            current_text.splitlines(),
+            fromfile=base_id,
+            tofile=version_id,
+            n=3,
+            lineterm="",
+        )
+    )
+    return {
+        "base_version_id": base_id,
+        "version_id": version_id,
+        "base_sha256": base_sha,
+        "sha256": current_sha,
+        "lines": lines,
+        "added_lines": sum(line.startswith("+") and not line.startswith("+++") for line in lines),
+        "removed_lines": sum(line.startswith("-") and not line.startswith("---") for line in lines),
+    }
 
 
 def _section_changes(current, base):
@@ -59,7 +111,7 @@ def dialogue_view(state, *, user_id, thread_id):
         turn = store.inspect(version_id)
         if turn["status"] != "accepted":
             raise ReportValidationError("version is not accepted")
-        versions.append({"version_id": version_id, "report_id": ref["report_id"], "base_version_id": ref.get("base_version_id"), "is_head": version_id == index["head"], "is_active": version_id == active})
+        versions.append({"version_id": version_id, "report_id": ref["report_id"], "base_version_id": ref.get("base_version_id"), "message_id": turn["message_id"], "is_head": version_id == index["head"], "is_active": version_id == active})
 
     current = None
     request = opted_request(state)

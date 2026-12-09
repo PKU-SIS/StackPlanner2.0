@@ -27,7 +27,12 @@ def serialize_draft_choices(tree, ledger, *, keep_nodes, rewrite_nodes, drop_nod
                 raise ReportValidationError("Duplicate or conflicting node choices")
             selected[node_id] = action
     if set(selected) != set(current):
-        raise ReportValidationError("Node choices must cover exactly all current drafts; unknown/missing choices are not inferred")
+        missing = sorted(set(current) - set(selected))
+        extra = sorted(set(selected) - set(current))
+        raise ReportValidationError(
+            "Node choices must cover exactly all current drafts; "
+            f"missing={missing}; extra={extra}; current={sorted(current)}"
+        )
     if current and (not isinstance(reason, str) or not reason.strip()):
         raise ReportValidationError("Explicit node choices require a nonempty decision_reason")
     present = {n["node_id"] for n in tree.get("nodes") or [] if n.get("kind") == "writable"}

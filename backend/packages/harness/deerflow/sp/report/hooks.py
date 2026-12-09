@@ -575,6 +575,27 @@ def prepare_delegation(
                     "targets as not_needed optional, and leave only a genuinely unsupported hard requirement "
                     "awaiting_user."
                 )
+            if structured and ledger.payload.get("dialogue_turn"):
+                unapplied = packet.get("unapplied_input_ids") or []
+                current_draft_nodes = sorted(
+                    str(draft.get("node_id"))
+                    for draft in ledger.payload.get("drafts", [])
+                    if draft.get("is_current") and draft.get("node_id")
+                )
+                instruction += (
+                    f" For this submission, report_packet.unapplied_input_ids={json.dumps(unapplied)}. "
+                    f"Current canonical draft node IDs={json.dumps(current_draft_nodes)}; "
+                    "Use the node-choice arguments keep_nodes/rewrite_nodes/drop_nodes and cover exactly these IDs once. "
+                    "A node selected for rewrite before research may no longer have a current draft; "
+                    "express its planned rewrite in write_requests only. For example, if that is the only node "
+                    "being changed, keep_nodes is the entire listed set and rewrite_nodes=drop_nodes=[]. "
+                    "When using node choices, submit tree.draft_dispositions=[]; historical dispositions "
+                    "from the accepted tree cannot be replayed. "
+                    "Set user_decisions to decisions for only those IDs; when the list is empty, "
+                    "submit user_decisions=[] exactly. Never copy applied decisions from the accepted tree. "
+                    "Likewise, removed_node_ids contains only nodes present in the current accepted tree "
+                    "that this input newly removes; do not repeat a historical chapter deletion."
+                )
             if requires_file and not structured:
                 instruction = (
                     "This Outline retry requires file delivery. Prefer report_submit_outline(tree=the_complete_object) "
@@ -582,6 +603,32 @@ def prepare_delegation(
                     "use append=True for later chunks and read_file "
                     "before appending. Do not return the tree inline and do not omit any awaiting_outline "
                     "gap from gap_outcomes. Return artifact_content=null and this path in artifact_metadata."
+                )
+            if report_task == "revise" and ledger.payload.get("dialogue_turn") and not structured:
+                current_tree = report_packets.load_current_tree(ledger) or {}
+                current_draft_nodes = sorted(str(draft["node_id"]) for draft in ledger.payload.get("drafts", []) if draft.get("is_current"))
+                present_nodes = sorted(
+                    str(node.get("node_id"))
+                    for node in current_tree.get("nodes", [])
+                    if node.get("node_id")
+                )
+                saved_materials = sorted(
+                    str(material.get("material_id"))
+                    for material in ledger.payload.get("materials", [])
+                    if material.get("material_id")
+                )
+                instruction += (
+                    f" Current canonical draft node IDs={json.dumps(current_draft_nodes)}. "
+                    "Select each exactly once using keep_nodes/rewrite_nodes/drop_nodes; container nodes and new nodes are excluded. "
+                    "Use tree.draft_dispositions=[] with these arguments. "
+                    f" Current unapplied input IDs={json.dumps(ledger.unapplied_input_ids())}; "
+                    "only user_decisions are limited to these unapplied IDs. "
+                    f"Known requirement input IDs={json.dumps([row['input_id'] for row in ledger.inputs()])}; "
+                    "bind requirements to a known input ID, mapping any historical input absent from this ledger to the current derived requirement. "
+                    f"Current tree node IDs={json.dumps(present_nodes)}; removed_node_ids may contain "
+                    "only IDs from this list newly removed by this turn, never old deletions. "
+                    f"Already saved material IDs={json.dumps(saved_materials)}; do not claim an unknown "
+                    "material has already been checked. Register new research gaps without inventing IDs."
                 )
             rejected = ledger.payload.get("rejected_outline")
             if report_task in {"plan", "revise"} and isinstance(rejected, Mapping):
@@ -722,6 +769,16 @@ def configure_report_subagent(
             from deerflow.sp.report.turns.adapter import skill
 
             prompt = _join_prompt(prompt, skill("report-revision-plan"))
+        if ReportLedger.load(paths).payload.get("dialogue_turn") and report_task == "integrate_review":
+            prompt = _join_prompt(
+                prompt,
+                'Return the native completion envelope, not bare review JSON: '
+                '{"summary":"...","artifact_type":"integration_review",'
+                '"artifact_metadata":{"report_task":"integrate_review"},'
+                '"artifact_content":{"inputs_digest":"<packet digest>",'
+                '"reviewed_candidate_sha256":"<packet candidate hash>","review":{...}}}. '
+                'Keep the normal review fields and checks; the envelope is required for host acceptance.',
+            )
         disallowed_tools = list(subagent_config.disallowed_tools or [])
         if report_task == "integrate_review":
             disallowed_tools = list(dict.fromkeys([*disallowed_tools, "write_file"]))
@@ -808,10 +865,22 @@ def configure_report_subagent(
                 "When paragraph_plan exists, write one paragraph per item, fit its purpose and budget, "
                 "omit scope_exclusions and keep the conclusion complete. Do not output the plan or a claimed word count.",
             )
-        if ReportLedger.load(paths).payload.get("dialogue_turn"):
+        dialogue_turn = ReportLedger.load(paths).payload.get("dialogue_turn")
+        if dialogue_turn:
             from deerflow.sp.report.turns.adapter import skill
 
             writer_prompt = _join_prompt(writer_prompt, skill("report-node-revision"))
+            node_spec = task.context_refs.get("report_packet", {}).get("basis", {}).get("node_spec", {})
+            writer_prompt = _join_prompt(
+                writer_prompt,
+                "<current-followup-writing-scope>\n"
+                + json.dumps({"current_edit": dialogue_turn.get("resolved_query"), "assigned_node_id": task.metadata.get("report_node_id"), "current_node_constraints": node_spec.get("constraints", {})}, ensure_ascii=False)
+                + "\n</current-followup-writing-scope>\n"
+                "The old report's total length is not this node's length. Follow the current edit and "
+                "this node's approx_chars share. For a short allocated subsection, use one compact paragraph "
+                "with the essential supported mechanism and labeled advice; optional detailed arguments "
+                "must fit that same share. Do not write a 600-character section for a 180-character share.",
+            )
         config = replace(
             subagent_config,
             system_prompt=writer_prompt,
@@ -1698,7 +1767,16 @@ def _accept_writer_locked(
             )
 
         if not draft_exists:
-            raise ReportValidationError(f"Writer did not create the host-assigned draft: {virtual_path}")
+            created_paths = result.artifact_metadata.get("created_paths")
+            created_count = len(created_paths) if isinstance(created_paths, list) else 0
+            raise ReportValidationError(
+                f"Writer did not create the host-assigned draft: {virtual_path}; "
+                f"result_status={result.status.value}, "
+                f"summary_chars={len(result.result or '')}, "
+                f"artifact_content_present={result.artifact_content is not None}, "
+                f"created_paths={created_count}, "
+                f"finish_reason={finish_reason or 'none'}, stop_reason={stop_reason or 'none'}"
+            )
         if not content.strip():
             raise ReportValidationError("Writer draft is empty")
         if _writer_repeats_node_title(content, basis):
