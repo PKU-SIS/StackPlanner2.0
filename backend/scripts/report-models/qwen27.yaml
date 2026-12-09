@@ -6,6 +6,20 @@ length_bands:
       min_words: 7800
       default_words: 8500
       max_words: 9000
+  20000:
+    safety_margin_words: 500
+    writer_target_min_percent: 95
+    outline_body_budget_range:
+      min_words: 18500
+      default_words: 19500
+      max_words: 20000
+  30000:
+    safety_margin_words: 500
+    writer_target_min_percent: 90
+    outline_body_budget_range:
+      min_words: 30000
+      default_words: 30500
+      max_words: 30800
 
 models:
 - name: qwen3.8-27b-local

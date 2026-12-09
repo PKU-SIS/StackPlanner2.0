@@ -48,7 +48,7 @@ def normalize_contract(value: Any) -> dict[str, Any] | None:
         - set(_DEFAULTS)
         - set(_FIXED)
         - {
-            "enabled", "writer_target_percent", "paragraph_plan_required", "writer_submission_limit", "writer_submission_tolerance_percent",
+            "enabled", "writer_target_percent", "writer_target_min_percent", "paragraph_plan_required", "writer_submission_limit", "writer_submission_tolerance_percent",
             "compact_outline", "writer_task_cards", "length_auto_revision", "outline_budget_selection", "outline_body_budget_range",
         }
     )
@@ -98,6 +98,10 @@ def normalize_contract(value: Any) -> dict[str, Any] | None:
         percent = _integer(result["writer_target_percent"], "writer_target_percent")
         if percent > 100:
             raise ReportValidationError("writer_target_percent must be <= 100")
+    if "writer_target_min_percent" in result:
+        percent = _integer(result["writer_target_min_percent"], "writer_target_min_percent")
+        if percent > 100:
+            raise ReportValidationError("writer_target_min_percent must be <= 100")
     if not result["min_words"] <= result["target_words"] <= result["max_words"]:
         raise ReportValidationError("report_length requires min_words <= target_words <= max_words")
     if sum(result[k] for k in ("reference_reserve_words", "heading_reserve_words", "safety_margin_words")) >= result["target_words"]:

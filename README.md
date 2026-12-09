@@ -1014,6 +1014,8 @@ Final report Markdown uses continuous numeric citations such as `[35]`, matching
 
 Report Researcher and Writer now use the same 350-step / 50-tool scoped budgets validated by stage tests; pre-research reserves a final synthesis before the hard cap. Central-driven report smoke tests can be scheduled with `backend/scripts/evaluate_report_full.py --not-before <ISO timestamp> --start`.
 
+The full-report evaluator uses Chinese cases and model-specific Outline budgets for the 10,000, 20,000, and 30,000 length bands. See [SP2 report model profiles](docs/research-report/REPORT_MODEL_PROFILES.md).
+
 Report writing now runs as a ledger-driven concurrent pipeline: the host fills available Writer slots in request order and refills a slot as soon as a node returns. Accepted drafts remain durable across interruption, while failed writes stay incomplete. DeepSeek thinking is retained through the dedicated adapter and request-history replay.
 
 Report supplementary research uses the cited research summaries and gap-related source identities as its default handoff; original evidence stays available through material-read tools. Format repair preserves host execution records and original declarations, without asking the model to recreate execution history. The supplementary stage evaluator follows the configured model's thinking support.

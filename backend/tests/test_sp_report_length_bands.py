@@ -101,3 +101,56 @@ def test_cli_rejects_mixed_band_and_manual_contract_before_creating_output(tmp_p
         runpy.run_path(str(scripts / "evaluate_report_full.py"), run_name="__main__")
     assert error.value.code == 2
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "profile, band, expected, writer_percent, writer_range",
+    [
+        ("qwen27", 20000, (18500, 19500, 20000), 95, "18525–19500"),
+        ("qwen27", 30000, (30000, 30500, 30800), 90, "27450–30500"),
+        ("qwen-a3b", 20000, (18000, 19500, 20000), None, None),
+        ("qwen-a3b", 30000, (27000, 28500, 30000), None, None),
+    ],
+)
+def test_cli_prepares_chinese_qwen_budget(tmp_path, monkeypatch, profile, band, expected, writer_percent, writer_range):
+    scripts = Path(__file__).parents[1] / "scripts"
+    output = tmp_path / "qwen"
+    monkeypatch.syspath_prepend(str(scripts))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "evaluate_report_full.py",
+            "--output", str(output),
+            "--not-before", "2099-01-01T00:00:00+00:00",
+            "--length-band", str(band),
+            "--model-profile", profile,
+        ],
+    )
+    runpy.run_path(str(scripts / "evaluate_report_full.py"), run_name="__main__")
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["status"] == "prepared_only"
+    contract = manifest["report_length"]
+    assert (contract["min_words"], contract["target_words"], contract["max_words"]) == (band * 9 // 10, band, band * 11 // 10)
+    budget = contract["outline_body_budget_range"]
+    assert tuple(budget[k] for k in ("min_words", "default_words", "max_words")) == expected
+    for case_id in manifest["ids"]:
+        query = json.loads((output / str(case_id) / "query.json").read_text())
+        assert query["language"] == "zh"
+        assert query["report_length"] == contract
+    assert contract.get("writer_target_min_percent") == writer_percent
+    if writer_range:
+        ctx = _enabled_context(tmp_path)
+        ledger = ReportLedger.load_for_context(hooks.report_context(ctx.state))
+        ledger.payload["length_contract"] = contract
+        ledger.save()
+        tree = _budgeted_tree()
+        tree["nodes"][1]["constraints"].update(target_words=budget["default_words"], max_words=budget["max_words"])
+        assert _outline(ctx, tree).error is None
+        _, writer, _ = _writer_action(ctx, "w1")
+        tools = [SimpleNamespace(name=name) for name in ("read_file", "write_file")]
+        config, _, _ = hooks.configure_report_subagent(
+            writer, state=ctx.state, available_tools=tools,
+            subagent_config=SubagentConfig(name="sp-reporter", description="write"),
+        )
+        assert f"Aim for {writer_range} estimated words" in config.system_prompt

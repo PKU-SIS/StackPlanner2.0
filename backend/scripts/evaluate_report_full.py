@@ -119,7 +119,7 @@ def run_worker_process(command, *, directory, log, timeout_seconds, no_progress_
     return {"returncode": process.returncode, "stop_reason": stop_reason, "elapsed_seconds": round(time.monotonic() - began, 2)}
 
 
-def worker(directory, not_before, timeout, *, profile="deepseek", config_source=None, grammar_python=None):
+def worker(directory, not_before, timeout, *, profile="deepseek", config_source=None, grammar_python=None, no_progress_timeout=None):
     if time.time() < not_before:
         raise RuntimeError("Off-peak gate: model calls are not allowed yet")
     import yaml
@@ -178,7 +178,7 @@ def worker(directory, not_before, timeout, *, profile="deepseek", config_source=
         sp_central_retry_timeout_seconds=60,
     )
     graph_config = {"configurable": runtime, "context": runtime, "metadata": {"experiment": "full-report-smoke", "debug_trace_enabled": True}, "recursion_limit": 1600}
-    event_timeout = 300 if profile == "deepseek" else 1800
+    event_timeout = no_progress_timeout or (300 if profile == "deepseek" else 1800)
     dump(directory / "run-config.json", graph_config)
     last = {}
     error = None
@@ -244,9 +244,10 @@ def worker(directory, not_before, timeout, *, profile="deepseek", config_source=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--ids", default="31,11,97")
+    parser.add_argument("--ids", default="31,11,17", help="Comma-separated Chinese case IDs")
     parser.add_argument("--not-before", required=True)
     parser.add_argument("--timeout", type=int, default=1500)
+    parser.add_argument("--no-progress-timeout", type=int, help="Seconds to allow between graph events")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--start", action="store_true")
     parser.add_argument("--model-profile", choices=MODEL_PROFILES, default="deepseek")
@@ -262,6 +263,8 @@ def main():
     parser.add_argument("--writer-submission-limit", action="store_true", help="Check chapter length before save; at most one complete resubmission; requires --word-length")
     parser.add_argument("--writer-submission-tolerance-percent", type=int, help="Chapter saving tolerance (0-5); requires --writer-submission-limit; whole-report range unchanged")
     args = parser.parse_args()
+    if args.no_progress_timeout is not None and args.no_progress_timeout <= 0:
+        parser.error("--no-progress-timeout must be positive")
     if args.grammar_python and args.model_profile != "qwen-a3b":
         parser.error("--grammar-python applies to qwen-a3b")
     grammar_python = args.grammar_python or (
@@ -335,13 +338,21 @@ def main():
     gate = datetime.fromisoformat(args.not_before).timestamp()
     out = args.output.resolve()
     if args.worker:
-        worker(out, gate, args.timeout, profile=args.model_profile, config_source=config_source, grammar_python=grammar_python)
+        worker(
+            out, gate, args.timeout, profile=args.model_profile, config_source=config_source,
+            grammar_python=grammar_python, no_progress_timeout=args.no_progress_timeout,
+        )
         return
     if args.start and not config_source.is_file():
         parser.error(f"SP2 config not found: {config_source}")
-    out.mkdir(parents=True, exist_ok=False)
     ids = [int(x) for x in args.ids.split(",")]
     queries = {q["id"]: q for q in map(json.loads, (ROOT / "query.jsonl").read_text().splitlines())}
+    for i in ids:
+        if i not in queries:
+            parser.error(f"unknown case ID: {i}")
+        if queries[i].get("language") != "zh":
+            parser.error(f"case {i} is outside the Chinese report evaluation set")
+    out.mkdir(parents=True, exist_ok=False)
     dump(
         out / "manifest.json",
         dict(
@@ -349,6 +360,7 @@ def main():
             not_before=args.not_before,
             concurrency=len(ids),
             timeout=args.timeout,
+            no_progress_timeout=args.no_progress_timeout or (300 if args.model_profile == "deepseek" else 1800),
             model_profile=args.model_profile,
             scope="native make_sp_agent Central graph from original query; no stage replay; SQLite checkpoints; frontend excluded",
             status="waiting" if args.start else "prepared_only",
@@ -386,13 +398,15 @@ def main():
         ]
         if grammar_python:
             command.extend(["--grammar-python", grammar_python])
+        if args.no_progress_timeout is not None:
+            command.extend(["--no-progress-timeout", str(args.no_progress_timeout)])
         with (d / "worker.log").open("w") as log:
             result = run_worker_process(
                 command,
                 directory=d,
                 log=log,
                 timeout_seconds=args.timeout + 90,
-                no_progress_seconds=300 if args.model_profile == "deepseek" else 1800,
+                no_progress_seconds=args.no_progress_timeout or (300 if args.model_profile == "deepseek" else 1800),
             )
             dump(d / "process-result.json", result)
             if result["stop_reason"] or not (d / "metrics.json").exists():

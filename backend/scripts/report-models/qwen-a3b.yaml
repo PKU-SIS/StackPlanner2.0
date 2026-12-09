@@ -6,6 +6,18 @@ length_bands:
       min_words: 9000
       default_words: 9200
       max_words: 9500
+  20000:
+    safety_margin_words: 200
+    outline_body_budget_range:
+      min_words: 18000
+      default_words: 19500
+      max_words: 20000
+  30000:
+    safety_margin_words: 200
+    outline_body_budget_range:
+      min_words: 27000
+      default_words: 28500
+      max_words: 30000
 
 models:
 - name: qwen3-30b-a3b-local

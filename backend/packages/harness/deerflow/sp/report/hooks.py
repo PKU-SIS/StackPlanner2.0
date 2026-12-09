@@ -818,6 +818,16 @@ def configure_report_subagent(
             from deerflow.sp.report.length import COUNTER_VERSION, node_budget
 
             assigned = node_budget({"node_id": task.metadata.get("report_node_id"), "constraints": assigned})
+            target_min_percent = length_contract.get("writer_target_min_percent")
+            if target_min_percent is not None:
+                chapter_target = assigned["target_words"]
+                suggested_min = (chapter_target * target_min_percent + 99) // 100
+                writer_prompt = _join_prompt(
+                    writer_prompt,
+                    f"Aim for {suggested_min}–{chapter_target} estimated words in this chapter. "
+                    "Use the space to explain the reasoning, evidence and qualifications for each "
+                    "assigned argument. Keep distinct arguments developed, with supported content.",
+                )
             chapter_constraints = task.context_refs.get("report_packet", {}).get("basis", {}).get("node_spec", {}).get("constraints", {})
             plan_fields = {key: chapter_constraints[key] for key in ("paragraph_plan", "scope_exclusions") if key in chapter_constraints}
             writer_prompt = _join_prompt(
