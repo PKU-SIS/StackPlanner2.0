@@ -1,6 +1,7 @@
 """One tool-free continuation of a length-truncated report research body."""
 
 import json
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -30,6 +31,34 @@ def continue_output(result: Any, task: Any, ledger: Any, executor: Any, *, marke
     directory = ledger.paths.summary_file(task.action_id).parent / "diagnostics"
     if not (directory / "original.md").exists():
         store.write_text_atomic(directory / "original.md", prefix)
+    # An append-only suffix cannot repair an already completed, nonexistent
+    # material reference in the reserved execution table. Do not spend the
+    # single continuation on that irreparable prefix. Retain it verbatim for
+    # native rejection and Outline's existing saved-material recovery path.
+    if task.metadata.get("report_gap_ids"):
+        known = {str(m.get("material_id")) for m in ledger.materials()}
+        assigned = set(task.metadata["report_gap_ids"])
+        in_table = False
+        for line in prefix.splitlines():
+            cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
+            if cells == ["gap_id", "execution", "material_ids"]:
+                in_table = True
+                continue
+            if not in_table:
+                continue
+            if len(cells) != 3 or not line.strip().startswith("|"):
+                if line.strip():
+                    in_table = False
+                continue
+            if cells[0] not in assigned:
+                continue
+            # A trailing partial identifier may still be completed by the
+            # suffix. Only delimiters prove an identifier is already complete.
+            material_cell = line.split("|", 3)[3]
+            complete = re.findall(r"(?<![\w`])m\d+(?=\s*[,|])", material_cell)
+            if any(material_id not in known for material_id in complete):
+                return replace(result, artifact_metadata={**result.artifact_metadata,
+                    "continuation_skipped_reason": "invalid_saved_material_reference"})
     evidence, chars = [], 0
     for m in ledger.materials():
         excerpt = str(m.get("preview") or "")[:600]

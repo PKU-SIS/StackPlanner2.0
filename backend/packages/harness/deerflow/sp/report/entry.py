@@ -69,6 +69,8 @@ def explicit_report_entry_action(state: Mapping[str, Any], runtime: Any) -> AIMe
             "expected_output": "Broad source discovery and a detailed cited research synthesis for the native report Outline",
             "metadata": {"report_action": "start"},
         }
+        if message.additional_kwargs.get("report_supplementary_registration_required") is True:
+            args["metadata"]["report_supplementary_registration_required"] = True
     last = state.get("sp_last_handler_result")
     if isinstance(last, Mapping) and last.get("action_id") in {action_id, f"spact_{action_id}"}:
         raise ReportValidationError("native report entry did not advance; refusing an automatic entry retry")

@@ -220,13 +220,14 @@ Tool contract:
   in the report-outline skill. After the first accepted tree, this tool may be
   used only for a research target explicitly authorized by new user input; it
   must not open a second automatic round.
-- `write_file` writes the host-assigned delivery path. When file delivery is
-  requested, write the complete tree object there; use `append=True` for later
-  chunks after `read_file`. Never write only `nodes`.
-- Prefer `report_submit_outline(tree={...})` for a complete structured tree.
+- Use `report_submit_outline(tree={...})` for a complete structured tree.
   The host serializes and stages it at the assigned path, returning validation
   diagnostics without bypassing final acceptance. Do not encode its tree
   argument as a string. After success return the compact file-delivery envelope.
+- Only when `report_packet.delivery.allow_chunked_write=true` AND `write_file`
+  is available may you use file chunks as a fallback: write the complete tree
+  object to the assigned path, using `append=True` after `read_file` for later
+  chunks. Otherwise use `report_submit_outline`, including for recovery.
 
 Initial plan:
 - Produce a compact structure sufficient to guide the fixed research round and
@@ -260,12 +261,13 @@ One fixed research round and final consolidation:
   locators before Writer receives it.
 
 Output and recovery contract:
-- Return one JSON envelope with `summary`, `artifact_content` (the full tree
-  object), `artifact_type:"outline"`, and
+- Return one JSON envelope with `summary`, `artifact_content`, `artifact_type:"outline"`, and
   `artifact_metadata.completion_status:"complete"`. Do not wrap the envelope in
   prose or fences and do not add a `tree` wrapper.
 - File delivery: if `report_packet.delivery.mode` is `optional_file` or
-  `required_file`, write the complete tree object to `report_packet.delivery.path`.
+  `required_file`, stage the complete tree with `report_submit_outline` at
+  `report_packet.delivery.path`; file chunks are allowed only under the tool
+  contract above. Without file delivery, `artifact_content` is the full tree object.
   `required_file` rejects inline content. The delivery file contains only the
   tree object, never the envelope. Return a compact envelope with
   `artifact_content=null`, `artifact_type="outline"` and
@@ -279,11 +281,11 @@ Output and recovery contract:
   schema, examples and scope rules.
 - A rejected candidate is retained by the host. On a recovery task, follow the
   host instruction: the current delivery file may already contain the retained
-  prefix. Read its relevant tail first. If the retained file merely ends before
-  the tree is closed, append only the missing suffix; if it has a mid-file error,
-  correct that part normally with the existing tools. Do not rewrite a valid
-  prefix merely to restate it, and do not treat a generated append that was not
-  executed as accepted. Never auto-fill braces, drop nodes, or submit a partial
+  prefix. Read its relevant tail first. When chunked writing is allowed and
+  available, append only a missing suffix or correct a mid-file error. Otherwise
+  preserve the valid planning work in a complete corrected tree object and
+  submit it with `report_submit_outline`. Do not treat unexecuted tools as
+  accepted progress. Never auto-fill braces, drop nodes, or submit a partial
   tree. Final acceptance always parses complete JSON and runs the strict tree,
   citation and business validations.
 
@@ -617,40 +619,6 @@ return the normal completion envelope. Do not add a length-rewrite loop.
 </compact-report-writer>
 """.strip()
 
-_LONG_REPORT_ARGUMENT_GUIDANCE = (
-    "For this approximately 30000-word report, each substantive writable node should develop at least 4 distinct arguments, aim for 5, and normally at most 6. "
-    "An introduction, brief methodological framing or conclusion may have fewer. Keep the existing chapter-count guidance; do not add headings just to increase length. "
-    "Apply this argument guidance to initial planning, consolidation and content revision. Each argument must answer a distinct useful subquestion within the assigned chapter, "
-    "with supporting evidence and necessary qualifications. Prioritize deeper treatment of user-required questions. Do not invent additional arguments, split one judgement into synonyms, "
-    "duplicate sibling content, or introduce optional background to fill a quota. When evidence or scope cannot support four useful arguments, state the limitation briefly in the native "
-    "constraints instead of padding. Explicit requirements and evidence limitations take precedence over counts. Fit the arguments within the existing assigned word budget. "
-    "The host projects argument[] into Writer task_card.tasks; do not create another task schema."
-)
-
-
-def compact_outline_prompt(contract: Mapping[str, Any]) -> str:
-    """Use the tested long-report guidance only for the selected 30k band."""
-    if contract.get("target_words") == 30000:
-        return REPORT_COMPACT_OUTLINE_PROMPT.replace(
-            "Normally aim for 6-8 chapters with 1-2 concise core arguments each.",
-            "Normally aim for 6-8 chapters. " + _LONG_REPORT_ARGUMENT_GUIDANCE,
-        )
-    return REPORT_COMPACT_OUTLINE_PROMPT
-
-
-def compact_writer_prompt(contract: Mapping[str, Any]) -> str:
-    """Preserve each band's Writer guidance without applying 30k text to 10k."""
-    target = contract.get("target_words")
-    if target not in (20000, 30000):
-        return REPORT_COMPACT_WRITER_PROMPT
-    expansion = (
-        f"For this approximately {target}-word variant, develop every argument already selected in task_card.tasks with its essential reasoning, evidence and qualifications. "
-        "Do not collapse distinct assigned arguments into a list of conclusions. Do not independently invent arguments to reach a count. "
-        "Respect the assigned chapter budget and complete ending; no padding, truncation or length-only rewrite loop."
-    )
-    return REPORT_COMPACT_WRITER_PROMPT.replace("<compact-report-writer>\n", "<compact-report-writer>\n" + expansion + "\n", 1)
-
-
 REPORT_COMPACT_RESEARCH_PROMPT = """
 <compact-report-research>
 This report uses a compact first-pass outline. Keep the original research stage,
@@ -791,3 +759,37 @@ count from this estimate. Length findings use the existing bounded content
 revision path; they grant no research rounds, extra budgets or infinite retries.
 </report-length-control>
 """.strip()
+
+
+_LONG_REPORT_ARGUMENT_GUIDANCE = (
+    "For this approximately 30000-word report, each substantive writable node should develop at least 4 distinct arguments, aim for 5, and normally at most 6. "
+    "An introduction, brief methodological framing or conclusion may have fewer. Keep the existing chapter-count guidance; do not add headings just to increase length. "
+    "Apply this argument guidance to initial planning, consolidation and content revision. Each argument must answer a distinct useful subquestion within the assigned chapter, "
+    "with supporting evidence and necessary qualifications. Prioritize deeper treatment of user-required questions. Do not invent additional arguments, split one judgement into synonyms, "
+    "duplicate sibling content, or introduce optional background to fill a quota. When evidence or scope cannot support four useful arguments, state the limitation briefly in the native "
+    "constraints instead of padding. Explicit requirements and evidence limitations take precedence over counts. Fit the arguments within the existing assigned word budget. "
+    "The host projects argument[] into Writer task_card.tasks; do not create another task schema."
+)
+
+
+def compact_outline_prompt(contract: Mapping[str, Any]) -> str:
+    """Use the tested long-report guidance only for the selected 30k band."""
+    if contract.get("target_words") == 30000:
+        return REPORT_COMPACT_OUTLINE_PROMPT.replace(
+            "Normally aim for 6-8 chapters with 1-2 concise core arguments each.",
+            "Normally aim for 6-8 chapters. " + _LONG_REPORT_ARGUMENT_GUIDANCE,
+        )
+    return REPORT_COMPACT_OUTLINE_PROMPT
+
+
+def compact_writer_prompt(contract: Mapping[str, Any]) -> str:
+    """Preserve each band's Writer guidance without applying 30k text to 10k."""
+    target = contract.get("target_words")
+    if target not in (20000, 30000):
+        return REPORT_COMPACT_WRITER_PROMPT
+    expansion = (
+        f"For this approximately {target}-word variant, develop every argument already selected in task_card.tasks with its essential reasoning, evidence and qualifications. "
+        "Do not collapse distinct assigned arguments into a list of conclusions. Do not independently invent arguments to reach a count. "
+        "Respect the assigned chapter budget and complete ending; no padding, truncation or length-only rewrite loop."
+    )
+    return REPORT_COMPACT_WRITER_PROMPT.replace("<compact-report-writer>\n", "<compact-report-writer>\n" + expansion + "\n", 1)
