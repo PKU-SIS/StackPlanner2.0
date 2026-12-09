@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import re
 import threading
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -14,49 +12,9 @@ from typing import Any, override
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 
 logger = logging.getLogger(__name__)
-
-_RAW_TOOL_BLOCK = re.compile(r"(?ms)^[ ]{0,3}<tool_call>\s*(\{.*?)(?:</tool_call>|\Z)")
-_SP_TOOL_NAME = re.compile(r'"name"\s*:\s*"(sp_[A-Za-z0-9_]+)"')
-
-
-def _unparsed_sp_tool_names(content: Any) -> set[str]:
-    """Recognize public parser fallbacks; never repair or execute their JSON."""
-    if isinstance(content, str):
-        text = content
-    elif isinstance(content, list):
-        text = "".join(
-            item if isinstance(item, str) else item.get("text", "")
-            for item in content
-            if isinstance(item, str) or isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
-        )
-    else:
-        return set()
-    if "<tool_call>" not in text:
-        return set()
-    # Documentation can contain literal protocol examples. Exclude fenced
-    # code, and require a raw tag at the start of an unquoted, non-code line.
-    visible = []
-    fence = ""
-    for line in text.splitlines(keepends=True):
-        marker = re.match(r"^[ ]{0,3}(`{3,}|~{3,})", line)
-        if fence:
-            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not line[marker.end():].strip():
-                fence = ""
-            visible.append("\n")
-        elif marker:
-            fence = marker[1]
-            visible.append("\n")
-        else:
-            visible.append(line)
-    names = set()
-    for block in _RAW_TOOL_BLOCK.finditer("".join(visible)):
-        name = _SP_TOOL_NAME.search(block[1])
-        if name:
-            names.add(name[1])
-    return names
 
 
 class SPCentralModelTimeout(TimeoutError):
@@ -72,14 +30,9 @@ class SPCentralEmptyResponse(RuntimeError):
 
 
 class SPCentralInvalidToolCall(RuntimeError):
-    """Raised for malformed, truncated or unparsed Central SP actions."""
+    """Raised when Central attempted an SP action whose JSON was truncated."""
 
-    def __init__(self, message: str, *, requires_more_tokens: bool = True, tool_names: set[str] | None = None) -> None:
-        super().__init__(message)
-        self.requires_more_tokens = requires_more_tokens
-        self.tool_names = frozenset(
-            name for name in (tool_names or ()) if re.fullmatch(r"sp_[A-Za-z0-9_]+", name)
-        )
+    requires_more_tokens = True
 
 
 class SPCentralResilienceMiddleware(AgentMiddleware[AgentState]):
@@ -152,33 +105,14 @@ class SPCentralResilienceMiddleware(AgentMiddleware[AgentState]):
         except Exception:
             logger.debug("Failed to emit Central resilience event", exc_info=True)
 
-    def _retry_request(self, request: ModelRequest, *, expand_tokens: bool = False, error: BaseException | None = None) -> ModelRequest:
+    def _retry_request(self, request: ModelRequest, *, expand_tokens: bool = False) -> ModelRequest:
         settings = dict(getattr(request, "model_settings", {}) or {})
         current_max_tokens = settings.get("max_tokens")
         if isinstance(current_max_tokens, int) and current_max_tokens > 0:
             settings["max_tokens"] = max(current_max_tokens, self.retry_max_tokens) if expand_tokens else min(current_max_tokens, self.retry_max_tokens)
         else:
             settings["max_tokens"] = self.retry_max_tokens
-        updates: dict[str, Any] = {"model_settings": settings}
-        if isinstance(error, SPCentralInvalidToolCall):
-            # The failed response is not in request.messages. A blind resend
-            # therefore gives the model no indication that its protocol was
-            # rejected. Supply only public tool names, never raw arguments or
-            # provider reasoning. The existing retry limit remains unchanged.
-            feedback = HumanMessage(
-                content=(
-                    "[HOST CENTRAL TOOL ARGUMENT REPAIR]\n"
-                    + json.dumps({"failed_tool_names": sorted(error.tool_names)})
-                    + "\nYour previous Central response was rejected because its tool call could not be parsed. "
-                    "Regenerate the intended action from the existing task context using the native function-call API. "
-                    "Arguments must be one valid JSON object matching the declared tool schema. "
-                    "Do not return raw tool-call markup or guess missing argument values. "
-                    "All existing workflow prerequisites and validation still apply."
-                ),
-                additional_kwargs={"hide_from_ui": True},
-            )
-            updates["messages"] = [*request.messages, feedback]
-        return request.override(**updates)
+        return request.override(model_settings=settings)
 
     def _mark_fallback_used(self, run_key: str, phase: str) -> bool:
         key = (run_key, phase)
@@ -226,9 +160,8 @@ class SPCentralResilienceMiddleware(AgentMiddleware[AgentState]):
     def _result_failure(result: ModelCallResult) -> RuntimeError | None:
         """Reject silent model completions before the agent loop can terminate.
 
-        Central may use free-form text as an implicit THINK action, but raw
-        SP tool markup returned after a provider parser failure is not one.
-        Native tool calls are valid. An
+        Central may use free-form text as an implicit THINK action, so any
+        non-empty content is valid.  Native tool calls are also valid.  An
         empty message with no calls, however, cannot advance the SP protocol
         and would otherwise look like a successful terminal answer.
         """
@@ -245,18 +178,10 @@ class SPCentralResilienceMiddleware(AgentMiddleware[AgentState]):
                 return None
             invalid_sp_calls = [call for call in (message.invalid_tool_calls or []) if str(call.get("name") or "").startswith("sp_")]
             if invalid_sp_calls:
-                tool_names = {str(call.get("name")) for call in invalid_sp_calls}
-                names = ", ".join(sorted(tool_names))
-                return SPCentralInvalidToolCall(f"CentralAgent emitted invalid or truncated SP tool arguments: {names}", tool_names=tool_names)
+                names = ", ".join(sorted({str(call.get("name")) for call in invalid_sp_calls}))
+                return SPCentralInvalidToolCall(f"CentralAgent emitted invalid or truncated SP tool arguments: {names}")
             saw_length_limit = saw_length_limit or str(message.response_metadata.get("finish_reason") or "") == "length"
             content = message.content
-            unparsed_names = _unparsed_sp_tool_names(content)
-            if unparsed_names:
-                return SPCentralInvalidToolCall(
-                    "CentralAgent returned unparsed SP tool markup: " + ", ".join(sorted(unparsed_names)),
-                    requires_more_tokens=str(message.response_metadata.get("finish_reason") or "") in {"length", "max_tokens"},
-                    tool_names=unparsed_names,
-                )
             if isinstance(content, str) and content.strip():
                 return None
             if isinstance(content, list) and any(str(item).strip() for item in content):
@@ -337,7 +262,6 @@ class SPCentralResilienceMiddleware(AgentMiddleware[AgentState]):
                     self._retry_request(
                         request,
                         expand_tokens=bool(getattr(first_exc, "requires_more_tokens", False)),
-                        error=first_exc,
                     ),
                     timeout_seconds=self.retry_timeout_seconds,
                 )

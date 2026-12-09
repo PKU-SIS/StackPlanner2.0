@@ -66,8 +66,8 @@ then call Outline once to judge all
 `open` gap that reappears after a technical failure is a returned observation,
 not an automatic re-dispatch. A gap in `awaiting_outline`, `in_flight`, or
 `awaiting_user` must not be dispatched. Do not ask Outline to judge only a
-subset or skip awaiting gaps because output is long; use its configured
-file-delivery tool. After an Outline result, inspect the returned tree version
+subset or skip awaiting gaps because output is long; use its file-delivery and
+chunked-write path. After an Outline result, inspect the returned tree version
 and gap changes. Do not delegate integrate_review; the Harness fixed-acceptance
 gate owns that review. The gate uses only ready/revise; local-edit re-review
 loops are retired. sp_finish is allowed only for the current ready final and is
@@ -276,8 +276,6 @@ def start_report(context: HandlerContext, action: SPAction) -> dict[str, Any]:
         report_id = report_store.allocate_report_id(outputs_path)
         paths = report_store.ReportPaths(outputs_path, report_id)
         ledger = ReportLedger.create(paths, request_text=request_text, inputs=inputs)
-        if action.metadata.get("report_supplementary_registration_required") is True:
-            ledger.payload["supplementary_registration_required"] = True
         if length_contract is not None:
             ledger.payload["length_contract"] = length_contract
         ledger.register_run(context.run_id)
@@ -487,12 +485,6 @@ def prepare_delegation(
         report_task = str(raw_report_task or "plan").strip().lower()
         if report_task not in {"plan", "revise", "integrate_review"}:
             raise ReportValidationError("report_task must be plan, revise, or integrate_review")
-        if not ledger.payload.get("tree"):
-            if action.metadata.get("report_supplementary_registration_required") is True or task_metadata.get("report_supplementary_registration_required") is True:
-                ledger.payload["supplementary_registration_required"] = True
-                ledger.save()
-            if ledger.payload.get("supplementary_registration_required") is True:
-                task_metadata["report_supplementary_registration_required"] = True
         origin = str(task_metadata.get("report_acceptance_origin") or action.metadata.get("report_acceptance_origin") or "")
         if report_task == "integrate_review" and origin != "harness":
             raise ReportValidationError("integration review is harness-owned; Central must not delegate integrate_review")
@@ -521,19 +513,7 @@ def prepare_delegation(
                 "artifact_content=null and this path in artifact_metadata."
             )
             structured = report_task == "revise" and any(gap.get("status") == "awaiting_outline" and ledger.has_returned_research(str(gap.get("gap_id") or "")) for gap in ledger.gaps())
-            contract = ledger.payload.get("length_contract") or {}
-            compact = bool(contract.get("compact_outline") and contract.get("outline_body_budget_range"))
-            submit_only = structured or compact
             task_metadata["report_outline_structured"] = structured
-            if submit_only:
-                instruction = (
-                    "Submit the complete tree with report_submit_outline(tree=the_complete_object), "
-                    "including on this first Outline attempt and any file-delivery retry. "
-                    "write_file is not available; do not plan file chunks or return an inline tree. "
-                    "The host serializes and validates the object at the assigned path. "
-                    "After validation succeeds, return artifact_content=null and the actual returned "
-                    "tree_path in the compact file-delivery envelope."
-                )
             if structured:
                 instruction = (
                     "Structured consolidation delivery is required: submit the complete tree with report_submit_outline. "
@@ -541,14 +521,6 @@ def prepare_delegation(
                     "Use the returned tree_path in the compact file-delivery envelope only after validation succeeds. "
                     "Material IDs own their canonical source IDs; the host corrects a known material/source mismatch in one deterministic pass. "
                     "For any remaining identifier error, correct once using the existing catalog; do not spend the remaining ReAct budget retrying."
-                )
-            if submit_only:
-                instruction += (
-                    " Known material/source mismatches are corrected from the registered material identity. "
-                    "For a budget-only validation error with candidate_budget_patch feedback, use "
-                    "report_patch_outline_budget with its two exact candidate hashes and node_budgets; "
-                    "omit accepted-tree base fields and dispositions. Reuse the staged tree instead of "
-                    "serializing it again. Normal evidence, research and acceptance checks still apply."
                 )
             if ledger.has_any_returned_gap_research():
                 instruction += (
@@ -558,7 +530,7 @@ def prepare_delegation(
                     "targets as not_needed optional, and leave only a genuinely unsupported hard requirement "
                     "awaiting_user."
                 )
-            if requires_file and not submit_only:
+            if requires_file and not structured:
                 instruction = (
                     "This Outline retry requires file delivery. Prefer report_submit_outline(tree=the_complete_object) "
                     "to stage it at the host-assigned path. As a fallback use write_file with complete tree JSON; "
@@ -575,21 +547,11 @@ def prepare_delegation(
                     instruction += " The current delivery contains a byte-for-byte copy of the retained rejected candidate."
                 elif candidate_virtual:
                     instruction += f" Recovery basis: read report_packet.rejected_outline.virtual_path ({candidate_virtual}) and write the corrected tree only to this independent delivery path."
-                if submit_only:
-                    instruction += (
-                        " Read the retained candidate's relevant tail to identify incomplete progress. "
-                        "Recover a complete corrected tree object and submit it with report_submit_outline; "
-                        "do not append file fragments. Preserve valid planning work and any newer delivery progress."
-                    )
-                else:
-                    instruction += (
-                        " Read the current delivery tail first; if it ends before the tree is closed, "
-                        "append only the missing suffix; if it has a mid-file error, correct that part normally. "
-                        "Do not overwrite newer delivery progress."
-                    )
                 instruction += (
                     " Use report_packet.tree as the complete accepted baseline when present; the rejected "
-                    "candidate is retained progress, not a new complete scope. "
+                    "candidate is retained progress, not a new complete scope. Read the current delivery tail "
+                    "first; if it ends before the tree is closed, append only the missing suffix; if it has a "
+                    "mid-file error, correct that part normally. Do not overwrite newer delivery progress. "
                     "Complete accepted node identities, or make a "
                     "legal structural change through removed_node_ids; do not treat the candidate's node count "
                     "as the complete planning range. Keep the original candidate unchanged and use the existing "
@@ -603,7 +565,6 @@ def prepare_delegation(
             packet["delivery"] = {
                 "mode": "required_file" if requires_file else "optional_file",
                 "path": ledger.paths.virtual(delivery_path),
-                "allow_chunked_write": not submit_only,
                 "instruction": instruction,
             }
             task_metadata["outline_delivery_path"] = str(delivery_path)
@@ -640,8 +601,7 @@ def configure_report_subagent(
     if role == "reporter":
         raise ReportValidationError("reporter must be bound as a writer delegation with report_write_key")
     paths = report_store.ReportPaths(report.outputs_path, report.report_id)  # type: ignore[arg-type]
-    role_ledger = ReportLedger.load(paths) if role in {"outline", "writer"} else None
-    length_contract = (role_ledger.payload.get("length_contract") or {}) if role_ledger is not None else {}
+    length_contract = (ReportLedger.load(paths).payload.get("length_contract") or {}) if role in {"outline", "writer"} else {}
     length_enabled = role in {"outline", "writer"} and bool(length_contract)
     compact_outline = bool(length_contract.get("compact_outline")) or (role == "researcher" and task.context_refs.get("report_packet", {}).get("compact_outline") is True)
     tools_by_name = {str(getattr(tool, "name", "")): tool for tool in available_tools}
@@ -653,18 +613,7 @@ def configure_report_subagent(
         available_tools = [*available_tools, read_material_tool]
     if role == "outline":
         report_task = str(task.metadata.get("report_task") or "plan").strip().lower()
-        # A rejected initial plan may be retried as "revise". Until a tree
-        # is accepted, the ledger's fixed research prerequisite still applies,
-        # just as it does in native submit/acceptance validation.
-        require_registration = bool(
-            report_task in {"plan", "revise"}
-            and not role_ledger.payload.get("tree")
-            and (task.metadata.get("report_supplementary_registration_required")
-                 or role_ledger.payload.get("supplementary_registration_required"))
-        )
         structured = bool(task.metadata.get("report_outline_structured"))
-        qwen_outline = bool(length_contract.get("outline_body_budget_range"))
-        qwen_submit_only = qwen_outline and compact_outline
         if report_task == "integrate_review":
             selected = [tools_by_name[name] for name in [*REPORT_READ_TOOLS, "report_read_material"] if name in tools_by_name]
         else:
@@ -673,7 +622,7 @@ def configure_report_subagent(
                 selected.append(tools_by_name["write_file"])
         if "read_file" not in tools_by_name:
             raise ReportValidationError("report outline requires a configured read_file tool to read saved materials")
-        if report_task != "integrate_review" and not (structured or compact_outline) and "write_file" not in tools_by_name:
+        if report_task != "integrate_review" and "write_file" not in tools_by_name:
             raise ReportValidationError("report outline requires write_file for file delivery")
         register_tool = None
         user_material_tool = None
@@ -684,44 +633,20 @@ def configure_report_subagent(
             selected.append(user_material_tool)
             from deerflow.sp.report.submit_outline import build_submit_outline_tool
 
-            submit_tool = build_submit_outline_tool(
-                paths=paths,
-                delivery_path=Path(str(task.metadata.get("outline_delivery_path") or _outline_delivery_path(paths, task.action_id))),
-                normalize_sources=structured or qwen_submit_only,
-                require_research_registration=require_registration,
-                allow_staged_budget_patch=length_enabled and qwen_outline and (structured or compact_outline),
-            )
+            submit_tool = build_submit_outline_tool(paths=paths, delivery_path=Path(str(task.metadata.get("outline_delivery_path") or _outline_delivery_path(paths, task.action_id))), normalize_sources=structured)
             selected.append(submit_tool)
             available_tools = [*available_tools, submit_tool]
             if length_enabled:
                 from deerflow.sp.report.submit_outline import build_patch_outline_budget_tool
 
-                patch_tool = build_patch_outline_budget_tool(
-                    paths=paths,
-                    delivery_path=Path(str(task.metadata.get("outline_delivery_path") or _outline_delivery_path(paths, task.action_id))),
-                    allow_staged_budget_patch=qwen_outline and (structured or compact_outline),
-                    normalize_sources=structured or qwen_submit_only,
-                    require_research_registration=require_registration,
-                )
+                patch_tool = build_patch_outline_budget_tool(paths=paths, delivery_path=Path(str(task.metadata.get("outline_delivery_path") or _outline_delivery_path(paths, task.action_id))))
                 selected.append(patch_tool)
                 available_tools = [*available_tools, patch_tool]
-        from deerflow.sp.report.phase_prompts import compact_outline_prompt as qwen_compact_prompt
-        from deerflow.sp.report.phase_prompts import outline_role_prompt, outline_skill_sections
-        from deerflow.sp.report.prompts import compact_outline_prompt
-
-        outline_packet = task.context_refs.get("report_packet", {})
-        if report_task == "integrate_review":
-            prompt = REPORT_INTEGRATE_REVIEW_PROMPT
-        elif qwen_outline:
-            prompt = outline_role_prompt(outline_packet, report_task)
-        else:
-            prompt = REPORT_OUTLINE_PROMPT
+        prompt = REPORT_INTEGRATE_REVIEW_PROMPT if report_task == "integrate_review" else REPORT_OUTLINE_PROMPT
         if length_enabled:
-            from deerflow.sp.report.prompts import REPORT_LENGTH_PROMPT
+            from deerflow.sp.report.prompts import REPORT_LENGTH_PROMPT, compact_outline_prompt
 
-            if report_task != "integrate_review" or not qwen_outline:
-                compact_prompt = qwen_compact_prompt(outline_packet) if qwen_outline else compact_outline_prompt(length_contract)
-                prompt = _join_prompt(prompt, compact_prompt if compact_outline else REPORT_LENGTH_PROMPT)
+            prompt = _join_prompt(prompt, compact_outline_prompt(length_contract) if compact_outline else REPORT_LENGTH_PROMPT)
             if length_contract.get("outline_budget_selection") and report_task != "integrate_review":
                 from deerflow.sp.report.prompts import REPORT_OUTLINE_BUDGET_SELECTION_PROMPT
 
@@ -747,14 +672,6 @@ def configure_report_subagent(
             tools=[str(getattr(tool, "name", "")) for tool in selected],
             disallowed_tools=disallowed_tools,
             skills=["report-outline", *(["report-word-budget"] if length_enabled else [])],
-            skill_prompt_sections=outline_skill_sections(outline_packet, report_task, length_contract) if qwen_outline else None,
-            report_outline_evidence_packet=(
-                dict(outline_packet, **({"supplementary_registration_required": True} if require_registration else {}))
-                if report_task in {"plan", "revise"} and qwen_submit_only
-                and outline_packet.get("materials") and not outline_packet.get("drafts")
-                and not outline_packet.get("rejected_outline")
-                else None
-            ),
             max_turns=max(REPORT_SUBAGENT_MAX_TURNS, subagent_config.max_turns),
         )
         if report_task != "integrate_review":
@@ -767,13 +684,6 @@ def configure_report_subagent(
                 finalize_token_fraction=0.5,
                 repair_invalid_tool_calls=True,
                 bound_outline_source_correction=structured,
-                require_outline_submission=qwen_outline and (structured or compact_outline),
-                require_outline_research_registration=(
-                    require_registration and compact_outline and not any(
-                        gap.get("status") == "open" and gap.get("gap_id")
-                        for gap in outline_packet.get("gaps", []) if isinstance(gap, Mapping)
-                    )
-                ),
             )
             if length_enabled:
                 config = replace(config, finalize_keep_tools=[*config.finalize_keep_tools, "report_patch_outline_budget"])
@@ -818,16 +728,6 @@ def configure_report_subagent(
             from deerflow.sp.report.length import COUNTER_VERSION, node_budget
 
             assigned = node_budget({"node_id": task.metadata.get("report_node_id"), "constraints": assigned})
-            target_min_percent = length_contract.get("writer_target_min_percent")
-            if target_min_percent is not None:
-                chapter_target = assigned["target_words"]
-                suggested_min = (chapter_target * target_min_percent + 99) // 100
-                writer_prompt = _join_prompt(
-                    writer_prompt,
-                    f"Aim for {suggested_min}–{chapter_target} estimated words in this chapter. "
-                    "Use the space to explain the reasoning, evidence and qualifications for each "
-                    "assigned argument. Keep distinct arguments developed, with supported content.",
-                )
             chapter_constraints = task.context_refs.get("report_packet", {}).get("basis", {}).get("node_spec", {}).get("constraints", {})
             plan_fields = {key: chapter_constraints[key] for key in ("paragraph_plan", "scope_exclusions") if key in chapter_constraints}
             writer_prompt = _join_prompt(
@@ -1972,9 +1872,6 @@ def _accept_outline_locked(
         if payload.get("citation_map"):
             raise ReportValidationError("citation_map is not supported; use canonical [S<n>] citation markers in node constraints and drafts")
         tree = report_tree.validate_tree_with_diagnostics(payload, working)
-        from deerflow.sp.report.submit_outline import validate_required_research_registration
-
-        validate_required_research_registration(tree, working, required=bool(task.metadata.get("report_supplementary_registration_required")))
         tree.pop("budget_patch_base", None)
         if recover_delivered_file:
             tree = dict(tree)

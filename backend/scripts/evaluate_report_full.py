@@ -18,45 +18,6 @@ from uuid import uuid4
 
 from evaluate_report_outline import ROOT, dump
 
-MODEL_PROFILES = ("deepseek", "qwen27", "qwen-a3b")
-
-
-def read_profile(profile):
-    import yaml
-
-    if profile == "deepseek":
-        return {}
-    path = Path(__file__).with_name("report-models") / f"{profile}.yaml"
-    return yaml.safe_load(path.read_text())
-
-
-def load_model_profile(config_path, profile, *, grammar_python=None):
-    import yaml
-
-    config = yaml.safe_load(config_path.read_text())
-    overlay = read_profile(profile)
-    if overlay:
-        config["models"] = overlay["models"]
-        current = config.get("subagents") or {}
-        selected = overlay["subagents"]
-        valid_models = {"inherit", *(model["name"] for model in config["models"])}
-        agents = {}
-        for name, options in (current.get("agents") or {}).items():
-            options = dict(options)
-            if options.get("model") not in valid_models:
-                options.pop("model", None)
-            agents[name] = options
-        for name, options in selected["agents"].items():
-            agents[name] = {**agents.get(name, {}), **options}
-        config["subagents"] = {
-            **current,
-            **selected,
-            "agents": agents,
-        }
-        if profile == "qwen-a3b" and grammar_python:
-            config["models"][0]["tool_grammar_python"] = grammar_python
-    return config
-
 
 def safe(value):
     if hasattr(value, "tool_calls"):
@@ -119,27 +80,17 @@ def run_worker_process(command, *, directory, log, timeout_seconds, no_progress_
     return {"returncode": process.returncode, "stop_reason": stop_reason, "elapsed_seconds": round(time.monotonic() - began, 2)}
 
 
-def worker(directory, not_before, timeout, *, profile="deepseek", config_source=None, grammar_python=None, no_progress_timeout=None):
+def worker(directory, not_before, timeout):
     if time.time() < not_before:
         raise RuntimeError("Off-peak gate: model calls are not allowed yet")
     import yaml
     from dotenv import load_dotenv
 
-    config_source = config_source or ROOT / "config.yaml"
-    load_dotenv(config_source.parent / ".env")
-    runtime_temp = directory / "tmp"
-    runtime_temp.mkdir(exist_ok=True)
-    if profile != "deepseek" and os.environ.get("QWEN_ADAPTER_TRACE_DIR"):
-        os.environ["QWEN_ADAPTER_TRACE_DIR"] = str(directory / "transport")
-    os.environ.update(
-        TMPDIR=str(runtime_temp),
-        DEER_FLOW_PROJECT_ROOT=str(ROOT),
-        DEER_FLOW_HOME=str(directory / "runtime"),
-        DEER_FLOW_SKILLS_PATH=str(ROOT / "skills"),
-    )
+    load_dotenv(ROOT / ".env")
+    os.environ.update(DEER_FLOW_PROJECT_ROOT=str(ROOT), DEER_FLOW_HOME=str(directory / "runtime"))
     for key in ("NO_PROXY", "no_proxy"):
         os.environ[key] = os.environ.get(key, "") + ",localhost,127.0.0.1,api.deepseek.com"
-    config = load_model_profile(config_source, profile, grammar_python=grammar_python)
+    config = yaml.safe_load((ROOT / "config.yaml").read_text())
     config["database"] = {"backend": "sqlite", "sqlite_dir": str(directory / "runtime/db")}
     for tool in config["tools"]:
         if tool["name"] in {"web_search", "web_fetch"}:
@@ -178,7 +129,6 @@ def worker(directory, not_before, timeout, *, profile="deepseek", config_source=
         sp_central_retry_timeout_seconds=60,
     )
     graph_config = {"configurable": runtime, "context": runtime, "metadata": {"experiment": "full-report-smoke", "debug_trace_enabled": True}, "recursion_limit": 1600}
-    event_timeout = no_progress_timeout or (300 if profile == "deepseek" else 1800)
     dump(directory / "run-config.json", graph_config)
     last = {}
     error = None
@@ -195,7 +145,7 @@ def worker(directory, not_before, timeout, *, profile="deepseek", config_source=
                     iterator = graph.astream({"messages": [request_message]}, config=graph_config, context=runtime, stream_mode=["values", "custom"]).__aiter__()
                     while True:
                         try:
-                            mode, data = await asyncio.wait_for(anext(iterator), timeout=event_timeout)
+                            mode, data = await asyncio.wait_for(anext(iterator), timeout=300)
                         except StopAsyncIteration:
                             break
                         events += 1
@@ -244,16 +194,12 @@ def worker(directory, not_before, timeout, *, profile="deepseek", config_source=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--ids", default="31,11,17", help="Comma-separated Chinese case IDs")
+    parser.add_argument("--ids", default="31,11,97")
     parser.add_argument("--not-before", required=True)
     parser.add_argument("--timeout", type=int, default=1500)
-    parser.add_argument("--no-progress-timeout", type=int, help="Seconds to allow between graph events")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--start", action="store_true")
-    parser.add_argument("--model-profile", choices=MODEL_PROFILES, default="deepseek")
-    parser.add_argument("--config", type=Path, help="Base SP2 config, defaults to the repository config.yaml")
-    parser.add_argument("--grammar-python", help="Python with xgrammar for Qwen A3B structured tools")
-    parser.add_argument("--length-band", type=int, choices=(10000, 20000, 30000), help="Select the length contract, Outline budget and role guidance for the model profile")
+    parser.add_argument("--length-band", type=int, choices=(10000, 20000, 30000), help="Select the approved DS length contract, Outline budget and role guidance; cannot combine with manual length flags")
     parser.add_argument("--word-length", nargs=3, type=int, metavar=("MIN", "TARGET", "MAX"), help="Opt-in whole-document estimated Word range; exact Word verification remains separate")
     parser.add_argument("--writer-target-percent", type=int, help="Experimental Writer generation target scale (1-100); requires --word-length and preserves final acceptance range")
     parser.add_argument("--paragraph-plan", action="store_true", help="Require Outline-authored paragraph plans and scope exclusions; requires --word-length")
@@ -263,24 +209,8 @@ def main():
     parser.add_argument("--writer-submission-limit", action="store_true", help="Check chapter length before save; at most one complete resubmission; requires --word-length")
     parser.add_argument("--writer-submission-tolerance-percent", type=int, help="Chapter saving tolerance (0-5); requires --writer-submission-limit; whole-report range unchanged")
     args = parser.parse_args()
-    if args.no_progress_timeout is not None and args.no_progress_timeout <= 0:
-        parser.error("--no-progress-timeout must be positive")
-    if args.grammar_python and args.model_profile != "qwen-a3b":
-        parser.error("--grammar-python applies to qwen-a3b")
-    grammar_python = args.grammar_python or (
-        os.environ.get("QWEN3_A3B_GRAMMAR_PYTHON") if args.model_profile == "qwen-a3b" else None
-    )
-    config_source = (args.config or Path(os.environ.get("DEER_FLOW_CONFIG_PATH", ROOT / "config.yaml"))).resolve()
     band_contract = None
-    selected_band = args.length_band
-    model_profile = read_profile(args.model_profile)
-    model_bands = model_profile.get("length_bands", {})
-    if model_bands:
-        selected_band = selected_band or model_profile["default_length_band"]
-        if selected_band not in model_bands:
-            supported = ", ".join(str(band) for band in sorted(model_bands))
-            parser.error(f"{args.model_profile} has configured length bands: {supported}")
-    if selected_band is not None and not args.worker:
+    if args.length_band is not None:
         if any(
             (
                 args.word_length is not None,
@@ -294,11 +224,9 @@ def main():
             )
         ):
             parser.error("--length-band cannot combine with manual length flags")
-        from deerflow.sp.report.length import contract_for_band, normalize_contract
+        from deerflow.sp.report.length import contract_for_band
 
-        band_contract = contract_for_band(selected_band)
-        if model_bands:
-            band_contract = normalize_contract({**band_contract, **model_bands[selected_band]})
+        band_contract = contract_for_band(args.length_band)
     if args.writer_target_percent is not None and args.word_length is None:
         parser.error("--writer-target-percent requires --word-length")
     if args.paragraph_plan and args.word_length is None:
@@ -338,21 +266,11 @@ def main():
     gate = datetime.fromisoformat(args.not_before).timestamp()
     out = args.output.resolve()
     if args.worker:
-        worker(
-            out, gate, args.timeout, profile=args.model_profile, config_source=config_source,
-            grammar_python=grammar_python, no_progress_timeout=args.no_progress_timeout,
-        )
+        worker(out, gate, args.timeout)
         return
-    if args.start and not config_source.is_file():
-        parser.error(f"SP2 config not found: {config_source}")
+    out.mkdir(parents=True, exist_ok=False)
     ids = [int(x) for x in args.ids.split(",")]
     queries = {q["id"]: q for q in map(json.loads, (ROOT / "query.jsonl").read_text().splitlines())}
-    for i in ids:
-        if i not in queries:
-            parser.error(f"unknown case ID: {i}")
-        if queries[i].get("language") != "zh":
-            parser.error(f"case {i} is outside the Chinese report evaluation set")
-    out.mkdir(parents=True, exist_ok=False)
     dump(
         out / "manifest.json",
         dict(
@@ -360,8 +278,6 @@ def main():
             not_before=args.not_before,
             concurrency=len(ids),
             timeout=args.timeout,
-            no_progress_timeout=args.no_progress_timeout or (300 if args.model_profile == "deepseek" else 1800),
-            model_profile=args.model_profile,
             scope="native make_sp_agent Central graph from original query; no stage replay; SQLite checkpoints; frontend excluded",
             status="waiting" if args.start else "prepared_only",
             **({"report_length": length_contract} if length_contract is not None else {}),
@@ -375,7 +291,7 @@ def main():
     hashes = {}
     for prefix in ("backend/packages/harness/deerflow", "backend/scripts", "skills/public"):
         for f in (ROOT / prefix).rglob("*"):
-            if f.suffix in {".py", ".md", ".yaml"}:
+            if f.suffix in {".py", ".md"}:
                 data = f.read_bytes()
                 hashes[str(f.relative_to(ROOT))] = hashlib.sha256(data).hexdigest()
                 target = out / "code" / f.relative_to(ROOT)
@@ -391,22 +307,12 @@ def main():
 
     def run(i):
         d = out / str(i)
-        command = [
-            sys.executable, str(Path(__file__).resolve()), "--worker", "--output", str(d),
-            "--not-before", args.not_before, "--timeout", str(args.timeout),
-            "--model-profile", args.model_profile, "--config", str(config_source),
-        ]
-        if grammar_python:
-            command.extend(["--grammar-python", grammar_python])
-        if args.no_progress_timeout is not None:
-            command.extend(["--no-progress-timeout", str(args.no_progress_timeout)])
         with (d / "worker.log").open("w") as log:
             result = run_worker_process(
-                command,
+                [sys.executable, str(Path(__file__).resolve()), "--worker", "--output", str(d), "--not-before", args.not_before, "--timeout", str(args.timeout)],
                 directory=d,
                 log=log,
                 timeout_seconds=args.timeout + 90,
-                no_progress_seconds=args.no_progress_timeout or (300 if args.model_profile == "deepseek" else 1800),
             )
             dump(d / "process-result.json", result)
             if result["stop_reason"] or not (d / "metrics.json").exists():

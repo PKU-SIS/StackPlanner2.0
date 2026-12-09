@@ -427,7 +427,7 @@ def sp_summarize(
     return "StackPlanner SUMMARIZE action recorded. Continue with the condensed context."
 
 
-@tool("sp_ask_human", parse_docstring=True, return_direct=False)
+@tool("sp_ask_human", parse_docstring=True, return_direct=True)
 def sp_ask_human(
     question: str,
     reason: str | None = None,
@@ -534,7 +534,7 @@ class SPAcknowledgementMiddleware(AgentMiddleware[AgentState]):
 
 
 class SPTerminalActionMiddleware(AgentMiddleware[AgentState]):
-    """Exit after validated terminal actions, not rejected human questions."""
+    """Exit the native agent loop only after FINISH passed handler validation."""
 
     state_schema = AgentState
 
@@ -544,14 +544,6 @@ class SPTerminalActionMiddleware(AgentMiddleware[AgentState]):
         result = state.get("sp_last_handler_result") if isinstance(state, Mapping) else None
         if isinstance(result, Mapping) and result.get("next_step") == "finish":
             return {"jump_to": "end"}
-        if (isinstance(result, Mapping) and result.get("action_type") == ActionType.ASK_HUMAN.value
-                and result.get("next_step") in {"interrupt", "error_fatal"}):
-            # return_direct cannot distinguish an accepted question from a
-            # recoverable refusal. Stop on the authoritative handler receipt;
-            # a new human reply must still be allowed to resume the agent.
-            messages = state.get("messages") or []
-            if not messages or not isinstance(messages[-1], HumanMessage):
-                return {"jump_to": "end"}
         return None
 
     @hook_config(can_jump_to=["end"])

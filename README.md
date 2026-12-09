@@ -1,6 +1,4 @@
-> 报告主线 `sp2DeepResearch` 的中文评测入口支持 `deepseek`、`qwen27` 和 `qwen-a3b`，用 `--length-band 10000|20000|30000` 切换档位。[模型配置和运行方式](docs/research-report/REPORT_MODEL_PROFILES.md)
->
-> DeepSeek 原三档快照和历史结果保留在 `deliveries/deepseek-threebands/`。Qwen v18 有独立分支。旧版本可以通过 `archive/report/*` 标签追溯。[分支整理记录](docs/research-report/BRANCH_CONSOLIDATION_20261121.md)
+> 报告主线：`sp2DeepResearch`。统一 DeepSeek 运行代码，用 `--length-band 10000|20000|30000` 切换档位。用法见 [DS_THREEBANDS.md](docs/research-report/DS_THREEBANDS.md)；原三档冻结快照和历史结果保留在 deliveries/deepseek-threebands/。Qwen v18 保留独立分支；旧版本通过 `archive/report/*` 标签追溯，整合说明见 [分支整理记录](docs/research-report/BRANCH_CONSOLIDATION_20261121.md)。
 
 # StackPlanner 2.0 (SP2.0)
 
@@ -1015,8 +1013,6 @@ Report writing and delivery can be tested independently with `backend/scripts/ev
 Final report Markdown uses continuous numeric citations such as `[35]`, matching its source list. Numbering is applied after integration review; internal source identities and provenance remain unchanged.
 
 Report Researcher and Writer now use the same 350-step / 50-tool scoped budgets validated by stage tests; pre-research reserves a final synthesis before the hard cap. Central-driven report smoke tests can be scheduled with `backend/scripts/evaluate_report_full.py --not-before <ISO timestamp> --start`.
-
-The full-report evaluator uses Chinese cases and model-specific Outline budgets for the 10,000, 20,000, and 30,000 length bands. See [SP2 report model profiles](docs/research-report/REPORT_MODEL_PROFILES.md).
 
 Report writing now runs as a ledger-driven concurrent pipeline: the host fills available Writer slots in request order and refills a slot as soon as a node returns. Accepted drafts remain durable across interruption, while failed writes stay incomplete. DeepSeek thinking is retained through the dedicated adapter and request-history replay.
 

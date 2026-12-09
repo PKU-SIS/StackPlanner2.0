@@ -728,7 +728,6 @@ class LocalSandbox(Sandbox):
             glob_pattern=glob,
             literal=literal,
             case_sensitive=case_sensitive,
-            allow_single_file=True,
             max_results=max_results,
         )
         return [

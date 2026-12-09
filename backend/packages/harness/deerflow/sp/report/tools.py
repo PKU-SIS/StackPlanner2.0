@@ -74,11 +74,6 @@ def build_register_research_request_tool(
                 tool_call_id=tool_call_id,
             )
 
-    contract = (ReportLedger.load(paths).payload.get("length_contract") or {}) if paths.ledger.is_file() else {}
-    if contract.get("outline_body_budget_range"):
-        from deerflow.models.qwen_a3b.outline_protocol import bind_native_schema
-
-        return bind_native_schema(report_register_research_request, lambda: ReportLedger.load(paths).payload)
     return report_register_research_request
 
 
