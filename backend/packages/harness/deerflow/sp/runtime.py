@@ -28,6 +28,7 @@ from deerflow.sp.agent_tools import (
 from deerflow.sp.central import build_central_action_prompt
 from deerflow.sp.central.runtime_context import SPCentralRuntimeContext, build_sp_central_runtime_context
 from deerflow.sp.central_resilience import DEFAULT_CENTRAL_RETRY_TIMEOUT_SECONDS, DEFAULT_CENTRAL_TIMEOUT_SECONDS, SPCentralResilienceMiddleware
+from deerflow.sp.extensions import SPExecutionExtensions
 from deerflow.sp.memory.entry import utc_now_iso
 from deerflow.sp.recovery import runtime_recovery_limits
 from deerflow.sp.subagents import (
@@ -377,6 +378,7 @@ class DR2SPExecutorProvider:
     available_skill_names: frozenset[str] | None = None
     memory_agent_name: str | None = None
     user_id: str | None = None
+    extensions: SPExecutionExtensions | None = None
     _tools: list[Any] | None = field(default=None, init=False, repr=False)
     _tools_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -411,6 +413,8 @@ class DR2SPExecutorProvider:
             subagent_config = get_subagent_config(registry_name, app_config=self.app_config) if registry_name else None
             if subagent_config is None or not subagent_config.internal:
                 raise ValueError(f"Unknown StackPlanner subagent type: {task.subagent_type}")
+            if self.extensions is not None and self.extensions.configure_subagent is not None:
+                subagent_config = self.extensions.configure_subagent(task, subagent_config)
             configurable = _mapping(self.runnable_config.get("configurable"))
             raw_timeout = configurable.get("sp_subagent_timeout_seconds")
             try:
@@ -431,11 +435,7 @@ class DR2SPExecutorProvider:
                 else:
                     subagent_thinking_enabled = bool(raw_thinking)
             subagents_cfg = getattr(self.app_config, "subagents", None)
-            default_step_tokens = (
-                subagents_cfg.get_max_tokens_per_step_for(registry_name)
-                if subagents_cfg is not None and hasattr(subagents_cfg, "get_max_tokens_per_step_for")
-                else 4096
-            )
+            default_step_tokens = subagents_cfg.get_max_tokens_per_step_for(registry_name) if subagents_cfg is not None and hasattr(subagents_cfg, "get_max_tokens_per_step_for") else 4096
             raw_max_tokens = context.get("sp_subagent_max_tokens", configurable.get("sp_subagent_max_tokens"))
             if raw_max_tokens is None:
                 subagent_max_tokens = int(default_step_tokens) if default_step_tokens is not None else 0
@@ -456,11 +456,7 @@ class DR2SPExecutorProvider:
                     role_max_tokens = 0
                 if role_max_tokens > 0:
                     subagent_max_tokens = role_max_tokens
-            default_rep_penalty = (
-                subagents_cfg.get_repetition_penalty_for(registry_name)
-                if subagents_cfg is not None and hasattr(subagents_cfg, "get_repetition_penalty_for")
-                else 1.05
-            )
+            default_rep_penalty = subagents_cfg.get_repetition_penalty_for(registry_name) if subagents_cfg is not None and hasattr(subagents_cfg, "get_repetition_penalty_for") else 1.05
             raw_rep_penalty = context.get("sp_subagent_repetition_penalty", configurable.get("sp_subagent_repetition_penalty"))
             if raw_rep_penalty is None:
                 subagent_repetition_penalty = float(default_rep_penalty) if default_rep_penalty is not None else None
@@ -553,9 +549,14 @@ class DR2SPExecutorProvider:
             source_requirements = public_contract.get("source_requirements") if isinstance(public_contract, Mapping) else None
             prefetch_for_auditor = isinstance(source_requirements, Mapping) and source_requirements.get("audit_agent") == task.subagent_type
 
+            executor_options = {}
+            if self.extensions is not None and self.extensions.subagent_middlewares is not None:
+                executor_options["extra_middlewares"] = list(self.extensions.subagent_middlewares(task))
+
             return SubagentExecutor(
                 config=subagent_config,
                 tools=available_tools,
+                **executor_options,
                 app_config=self.app_config,
                 parent_model=self.parent_model,
                 sandbox_state=state.get("sandbox"),
@@ -608,13 +609,17 @@ class DR2SPExecutorProvider:
             executor_factory,
             result_observer=observe_raw_result,
         )
+
+        def prepare_task(task):
+            _infer_task_skill_selection(task, available_skill_names=self.available_skill_names)
+            if self.extensions is not None and self.extensions.prepare_task is not None:
+                self.extensions.prepare_task(task)
+
         return _ProgressReportingExecutor(
             adapter=adapter,
             writer=writer,
-            task_preparer=lambda task: _infer_task_skill_selection(
-                task,
-                available_skill_names=self.available_skill_names,
-            ),
+            task_preparer=prepare_task,
+            result_preparer=self.extensions.prepare_result if self.extensions is not None else None,
         )
 
 
@@ -623,6 +628,7 @@ class _ProgressReportingExecutor:
     adapter: DR2SubagentExecutorAdapter
     writer: Any = None
     task_preparer: Any = None
+    result_preparer: Any = None
 
     def execute(self, task: SPSubagentTask) -> SPSubagentResult:
         if callable(self.task_preparer):
@@ -666,6 +672,8 @@ class _ProgressReportingExecutor:
                     )
         try:
             result = self.adapter.execute(task)
+            if callable(self.result_preparer):
+                self.result_preparer(task, result)
         except Exception as exc:
             if callable(self.writer):
                 self.writer(
@@ -732,7 +740,7 @@ def _summarize_sp_usage(records: list[dict[str, Any]] | None) -> dict[str, int] 
     }
 
 
-def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None):
+def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None, extensions: SPExecutionExtensions | None = None):
     """Build one SP CentralAgent using DeerFlow's native agent loop.
 
     The CentralAgent is bound only to SP control actions. Ordinary DeerFlow
@@ -832,10 +840,12 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
         available_skill_names=central_context.available_skill_names,
         memory_agent_name=central_context.agent_name,
         user_id=user_id,
+        extensions=extensions,
     )
-    prompt_sections = [
-        build_central_action_prompt(skip_empty_memory_preflight=skip_empty_memory_preflight)
-    ]
+    central_prompt = extensions.central_prompt if extensions is not None else None
+    if central_prompt is None:
+        central_prompt = build_central_action_prompt(skip_empty_memory_preflight=skip_empty_memory_preflight)
+    prompt_sections = [central_prompt]
     if enable_post_read_verification:
         prompt_sections.append(
             "<sp-closed-loop-verification>\n"
@@ -857,8 +867,9 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
     )
     if runtime.get("fresh_user_turn_after_terminal"):
         prompt_sections.append(FRESH_USER_TURN_PROMPT)
-    if central_context.system_prompt_section:
-        prompt_sections.append(central_context.system_prompt_section)
+    runtime_section = extensions.central_runtime_prompt if extensions is not None and extensions.central_runtime_prompt is not None else central_context.system_prompt_section
+    if runtime_section:
+        prompt_sections.append(runtime_section)
 
     from deerflow.agents.lead_agent.agent import _make_lead_agent
     from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
@@ -869,12 +880,7 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
     graph = _make_lead_agent(
         sp_config,
         app_config=resolved_app_config,
-        extra_tools=[
-            tool
-            for tool in build_sp_control_tools()
-            if (not non_interactive or tool.name != "sp_ask_human")
-            and (not skip_empty_memory_preflight or tool.name != "sp_recall_memory")
-        ],
+        extra_tools=[tool for tool in build_sp_control_tools() if (not non_interactive or tool.name != "sp_ask_human") and (not skip_empty_memory_preflight or tool.name != "sp_recall_memory")],
         outer_middlewares=[
             SPFinishAvailabilityMiddleware(
                 enable_post_read_verification=enable_post_read_verification,
@@ -907,6 +913,7 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
                 max_concurrent=max_parallel_delegates,
                 tool_names={"sp_delegate"},
             ),
+            *(extensions.central_middlewares if extensions is not None else ()),
         ],
         prompt_prefix="\n\n".join(prompt_sections),
         identity_name="StackPlanner 2.0",

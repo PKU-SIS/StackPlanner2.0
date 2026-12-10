@@ -413,3 +413,7 @@ In CLAUSE file mode, a sandbox rejection of an oversized Bash command targeting 
 The CLAUSE specialist transport can ask for a short status receipt only after verified source coverage and validation of a pending action-owned file. Reject changed bytes, interrupted work and incomplete receipts at registration.
 
 NBA inline contracts opt in with `allow_abstention: true`. Preserve explicit terminal non-answers as `unfinished`; do not convert quoted examples or factual uncertainty into abstention. Restrict this behavior to benchmark inline contracts. Submitted verdicts require one standalone final Answer line. Keep the official scorer unchanged and cover real scripted SP termination in `tests/test_native_text_delivery.py`.
+
+## Standalone tender audit
+
+[招标文件审核](tender_audit/README.md) runs via `python -m tender_audit.run` in a separate process per case. Keep task configuration, prompts, skills and offline tests in `tender_audit/`. Run `python -m pytest tender_audit/tests` from the root with the backend environment.

@@ -1762,3 +1762,7 @@ and unchanged model-owned complete/partial/blocked outputs.
 `sp.output_contract.public_abstention_reason` is gated by an explicit inline benchmark contract. Central format recovery leaves eligible terminal abstentions visible for offline classification; native errors, hidden messages, truncated generations and actual tool calls retain their existing handling. The classifier ignores fenced/quoted examples and distinguishes uncertainty from explicitly withholding a verdict. This gate does not certify evidence or change non-opted-in workflows.
 
 Post-read verification and monotonic fallback must preserve the same opted-in terminal abstention gate as ordinary after-model handling; cover both synchronous and asynchronous hooks.
+
+## Application-specific SP execution
+
+`make_sp_agent(..., extensions=...)` accepts optional graph-local `SPExecutionExtensions` from trusted Python callers. Keep the default path independent of application imports and client metadata. The [招标文件审核 application](../tender_audit/README.md) owns the role prompts, request projections and task policy. Its worker scopes the policy to a single run.

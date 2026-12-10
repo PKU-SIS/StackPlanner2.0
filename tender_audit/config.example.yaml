@@ -1,0 +1,197 @@
+config_version: 21
+log_level: info
+logging:
+  enhance:
+    enabled: false
+    format: text
+token_usage:
+  enabled: true
+token_budget:
+  enabled: false
+  max_tokens: 200000
+  max_input_tokens: null
+  max_output_tokens: null
+  warn_threshold: 0.8
+  hard_stop_threshold: 1.0
+max_recursion_limit: 1000
+max_tool_calls_per_run: 200
+models:
+- name: deepseek-flash
+  display_name: DeepSeek Flash
+  use: deerflow.models.patched_deepseek:PatchedChatDeepSeek
+  model: deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key: $DEEPSEEK_API_KEY
+  supports_thinking: true
+  when_thinking_enabled:
+    extra_body:
+      thinking:
+        type: enabled
+  when_thinking_disabled:
+    extra_body:
+      thinking:
+        type: disabled
+  stream_chunk_timeout: 240
+  timeout: 240
+  max_tokens: 8192
+  max_retries: 0
+  default_headers:
+    Connection: close
+tool_groups:
+- name: audit
+- name: file
+tools:
+- name: local_search_tool
+  group: audit
+  use: tender_audit.tools:local_search_tool
+- name: read_evidence
+  group: file
+  use: tender_audit.tools:read_evidence
+- name: read_file
+  group: file
+  use: tender_audit.tools:read_file
+- name: write_file
+  group: file
+  use: tender_audit.tools:write_file
+- name: str_replace
+  group: file
+  use: tender_audit.tools:str_replace
+tool_search:
+  enabled: false
+tool_output:
+  enabled: true
+  externalize_min_chars: 12000
+  preview_head_chars: 2000
+  preview_tail_chars: 1000
+  fallback_max_chars: 30000
+  fallback_head_chars: 8000
+  fallback_tail_chars: 3000
+  storage_subdir: .tool-results
+  exempt_tools:
+  - read_file
+  - read_file_tool
+suggestions:
+  enabled: true
+input_polish:
+  enabled: true
+  max_chars: 4000
+  model_name: null
+loop_detection:
+  enabled: true
+  warn_threshold: 3
+  hard_limit: 5
+  window_size: 20
+  max_tracked_threads: 100
+  tool_freq_warn: 30
+  tool_freq_hard_limit: 50
+read_before_write:
+  enabled: true
+safety_finish_reason:
+  enabled: true
+uploads:
+  max_files: 10
+  max_file_size: 52428800
+  max_total_size: 104857600
+  auto_convert_documents: false
+  pdf_converter: auto
+sandbox:
+  use: tender_audit.sandbox:CaseSandboxProvider
+  bash_command_timeout: 240
+skills:
+  container_path: /mnt/skills
+  path: tender_audit/skills
+  use: deerflow.skills.storage.local_skill_storage:LocalSkillStorage
+skill_scan:
+  enabled: true
+title:
+  enabled: false
+  max_words: 6
+  max_chars: 60
+  model_name: null
+summarization:
+  enabled: false
+  model_name: null
+  trigger:
+  - type: tokens
+    value: 32000
+  keep:
+    type: messages
+    value: 10
+  trim_tokens_to_summarize: 15564
+  output_token_reserve: 8192
+  context_safety_margin: 2048
+  summary_prompt: null
+  skill_file_read_tool_names:
+  - read_file
+  - read
+  - view
+  - cat
+memory:
+  enabled: false
+  storage_path: memory.json
+  debounce_seconds: 30
+  model_name: null
+  max_facts: 100
+  fact_confidence_threshold: 0.7
+  injection_enabled: false
+  max_injection_tokens: 2000
+  token_counting: tiktoken
+  guaranteed_categories:
+  - correction
+  guaranteed_token_budget: 500
+  staleness_review_enabled: true
+  staleness_age_days: 90
+  staleness_min_candidates: 3
+  staleness_max_removals_per_cycle: 10
+  staleness_protected_categories:
+  - correction
+agents_api:
+  enabled: false
+skill_evolution:
+  enabled: false
+  moderation_model_name: null
+database:
+  backend: sqlite
+  sqlite_dir: .deer-flow/data
+run_events:
+  backend: memory
+  max_trace_content: 10240
+  track_token_usage: true
+scheduler:
+  enabled: false
+  poll_interval_seconds: 5
+  lease_seconds: 120
+  max_concurrent_runs: 3
+  min_once_delay_seconds: 60
+subagents:
+  agents:
+    sp-researcher:
+      model: deepseek-flash
+      skills:
+      - tender-audit
+      timeout_seconds: 1800
+    sp-coder:
+      model: deepseek-flash
+      skills:
+      - tender-audit
+      timeout_seconds: 1800
+    sp-reporter:
+      model: deepseek-flash
+      skills:
+      - tender-audit
+      timeout_seconds: 1800
+    sp-outline:
+      model: deepseek-flash
+      skills:
+      - tender-audit
+      timeout_seconds: 1800
+    sp-perception:
+      model: deepseek-flash
+      skills:
+      - tender-audit
+      timeout_seconds: 1800
+    sp-memory-recaller:
+      model: deepseek-flash
+      skills:
+      - tender-audit
+      timeout_seconds: 1800

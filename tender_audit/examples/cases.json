@@ -1,0 +1,18 @@
+[
+  {
+    "case_id": 1,
+    "tender_name": "示例采购项目",
+    "dataset_id": "REPLACE_WITH_DATASET_ID",
+    "rule_names": ["交付期限"],
+    "rule_content": "比较采购需求、投标人须知和合同草案中同一标的的交付期限。起算条件相同但期限不同，应指出冲突并引用各处原文。",
+    "keywords": "交付期限 供货期 合同签订"
+  },
+  {
+    "case_id": 2,
+    "tender_name": "示例采购项目",
+    "dataset_id": "REPLACE_WITH_DATASET_ID",
+    "rule_names": ["报价合计"],
+    "rule_content": "核对报价表中的各分项金额之和与表列合计。两者不符时，列出分项金额、计算过程和表列合计。",
+    "keywords": "报价明细 分项金额 合计"
+  }
+]

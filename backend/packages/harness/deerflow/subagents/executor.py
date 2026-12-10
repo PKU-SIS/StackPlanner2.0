@@ -447,6 +447,7 @@ class SubagentExecutor:
         source_prefetch_access: Mapping[str, Any] | None = None,
         source_prefetch_auditor_role: str | None = None,
         public_output_contract: Mapping[str, Any] | None = None,
+        extra_middlewares: list[Any] | None = None,
     ):
         """Initialize the executor.
 
@@ -551,6 +552,7 @@ class SubagentExecutor:
         self.source_prefetch_access = source_prefetch_access
         self.source_prefetch_auditor_role = source_prefetch_auditor_role
         self.public_output_contract = public_output_contract
+        self.extra_middlewares = list(extra_middlewares or ())
         self._runtime_middlewares: list[Any] = []
         self._prefetch_captured: list[dict[str, Any]] = []
         self.thinking_enabled = thinking_enabled
@@ -693,6 +695,9 @@ class SubagentExecutor:
                     syntax_gate=syntax_gate,
                 )
             )
+
+        # Explicit graph-local hooks run last, after native request rendering.
+        middlewares.extend(self.extra_middlewares)
 
         # system_prompt is included in initial state messages (see _build_initial_state)
         # to avoid multiple SystemMessages which some LLM APIs don't support.
@@ -1140,11 +1145,7 @@ class SubagentExecutor:
 
                     _rt_dir = _Path(os.environ["DEER_FLOW_HOME"]) / "role_traces"
                     _rt_dir.mkdir(parents=True, exist_ok=True)
-                    _msgs_dump = (
-                        [m.model_dump(mode="json") if hasattr(m, "model_dump") else str(m) for m in (final_state.get("messages") or [])]
-                        if isinstance(final_state, Mapping)
-                        else []
-                    )
+                    _msgs_dump = [m.model_dump(mode="json") if hasattr(m, "model_dump") else str(m) for m in (final_state.get("messages") or [])] if isinstance(final_state, Mapping) else []
                     _tools_dump = []
                     for _t in final_tools or []:
                         try:
