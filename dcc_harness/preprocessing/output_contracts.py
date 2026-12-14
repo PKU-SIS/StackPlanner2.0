@@ -109,7 +109,27 @@ def _nba_schema(task: PublicTask) -> dict:
     return schema
 
 
-def public_output_contract(task: PublicTask) -> dict:
+def _source_file(name: str, text: str, read_max_chars: int) -> dict:
+    lines = text.splitlines()
+    source = {"path": f"/mnt/user-data/uploads/{name}", "total_lines": len(lines)}
+    if read_max_chars <= 0 or len(text) <= read_max_chars:
+        return source
+
+    # Native ranged reads join lines with one newline. Only send split points.
+    breaks = []
+    size = 0
+    for index, line in enumerate(lines):
+        if index and size + 1 + len(line) > read_max_chars:
+            breaks.append(index)
+            size = len(line)
+        else:
+            size += len(line) + int(index > 0)
+    if breaks:
+        source["prefetch_breaks"] = breaks
+    return source
+
+
+def public_output_contract(task: PublicTask, *, read_max_chars: int = 50_000) -> dict:
     if task.benchmark == "clause":
         return {
             "delivery_mode": "artifact",
@@ -179,10 +199,7 @@ def public_output_contract(task: PublicTask) -> dict:
     contract["source_requirements"] = {
         "audit_agent": "researcher",
         "files": [
-            {
-                "path": f"/mnt/user-data/uploads/{item.name}",
-                "total_lines": len(item.text.splitlines()),
-            }
+            _source_file(item.name, item.text, read_max_chars if nba else 0)
             for item in task.files
         ],
         "document_ids": context.get("retrieval", {}).get("document_ids", []),

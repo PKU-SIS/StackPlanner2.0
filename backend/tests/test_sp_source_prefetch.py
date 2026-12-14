@@ -274,3 +274,29 @@ async def test_prefetch_does_not_skip_sources_from_a_different_run():
         token_counter=_counter,
     )
     assert calls == [(1, 2)]
+
+
+@pytest.mark.asyncio
+async def test_nba_prefetch_reads_planned_pages_without_duplicate_prefixes():
+    path = "/mnt/user-data/uploads/rules.txt"
+    lines = ["alpha", "beta", "gamma", "delta", "last"]
+    calls = []
+
+    @tool("read_file")
+    def read_file(path: str, description: str, start_line: int, end_line: int) -> str:
+        """Read a requested range from a public rule file."""
+        calls.append((start_line, end_line))
+        return "\n".join(lines[start_line - 1 : end_line])
+
+    file = {"path": path, "total_lines": 5, "prefetch_breaks": [2, 4]}
+    contract = {"source_requirements": {"files": [file], "document_ids": []}}
+    state = {"messages": [HumanMessage(content="Audit")]}
+    await prefetch_public_sources(
+        state=state, tools=[read_file], middlewares=[], config={}, context={"run_id": "run"}, settings=_settings(),
+        contract=contract, token_counter=_counter, observed_source_access={"run_id": "run", "reads": {path: [[1, 1]]}},
+    )
+    assert calls == [(2, 2), (3, 4), (5, 5)]
+    recorded = [message.model_dump() for message in state["messages"]]
+    assert not collect_source_access(recorded)["reads"]
+    mark_prefetch_model_visibility(state["messages"], recorded)
+    assert collect_source_access(recorded)["reads"][path] == [[2, 2], [3, 4], [5, 5]]

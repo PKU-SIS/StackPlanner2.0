@@ -101,6 +101,19 @@ def _covers(ranges: list, start: int, end: int) -> bool:
     return end < start
 
 
+def added_required_lines(required: Mapping, previous: Mapping | None, current: Mapping | None, run_id: str) -> bool:
+    """Only newly observed lines of required public files count as progress."""
+    if not run_id or not current or current.get("run_id", run_id) != run_id:
+        return False
+    old = (previous.get("reads") or {}) if previous and previous.get("run_id") == run_id else {}
+    for file in required.get("files", []):
+        path = file["path"]
+        for start, end in (current.get("reads") or {}).get(path, []):
+            if not _covers(old.get(path, []), max(1, start), min(end, file["total_lines"])):
+                return True
+    return False
+
+
 def public_audit_completion_gaps(state: Mapping[str, Any]) -> list[str]:
     """Require the designated auditor's latest actual current-run completion.
 

@@ -133,7 +133,18 @@ def build_inputs(
             "\n\nPublic input files (read the complete source as needed):\n"
             + "\n".join(paths)
         )
-    output_contract = public_output_contract(public)
+    if public.benchmark == "dcc_inline":
+        from deerflow.config.app_config import get_app_config
+
+        try:
+            sandbox = get_app_config().sandbox
+        except FileNotFoundError:
+            sandbox = None
+        output_contract = public_output_contract(
+            public, read_max_chars=sandbox.read_file_output_max_chars if sandbox else 50_000
+        )
+    else:
+        output_contract = public_output_contract(public)
     if output_contract.get("allow_abstention") is True:
         prompt += (
             "\n\nIf you cannot verify a verdict after checking the available evidence, "

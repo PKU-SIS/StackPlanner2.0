@@ -485,7 +485,10 @@ StackPlanner execution budgets can be raised explicitly through trusted
 `configurable` runtime settings: `sp_max_actions` (default 20, range 2–256),
 `sp_report_recovery_max_attempts` (3), `sp_delegate_recovery_max_attempts` (3),
 and `sp_capped_delegate_recovery_max_attempts` (2). Recovery limits are 1–32;
-capped specialist retries cannot exceed ordinary retries. For example, a long
+capped specialist retries cannot exceed ordinary retries. A file-only researcher
+whose output hits the token cap after reading new required lines gets one
+extra attempt within the ordinary limit. Repeated reads earn no extra attempt.
+For example, a long
 non-interactive audit may use 40 actions and recovery limits 6/6/4. These are
 independent of specialist graph depth, output tokens, and loop detection. The
 schema and Reporter dispatch share the effective limits; increasing them never
@@ -557,6 +560,10 @@ schema, the native harness preserves that original response as an artifact even
 below the generic large-result threshold. This includes short FinAuditing values
 and CLAUSE arrays. Structured envelope artifacts remain JSON when saved; the
 observed-source requirements still apply to empty and nonempty answers alike.
+
+For large NBA rule files, prefetch plans line ranges from the public text
+and the configured read limit. Every range still goes through the file tool
+and the prompt budget check.
 
 For inline NBA tasks, the format check uses the operation letters listed in the
 public scenario. An unknown letter triggers the existing correction prompt.

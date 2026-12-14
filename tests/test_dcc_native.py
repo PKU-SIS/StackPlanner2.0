@@ -727,3 +727,19 @@ def test_public_rule_file_integrity_is_checked_before_staging(native_bundle):
     )
     with pytest.raises(ValueError, match="rule content changed"):
         prepare_inputs(altered, "tampered-rule")
+
+
+def test_large_nba_public_rules_get_bounded_read_hints():
+    from string import Template
+
+    from dcc_harness.data import InputFile, PublicTask
+    from dcc_harness.preprocessing.output_contracts import public_output_contract
+
+    template = Template((ROOT / "configs/dcc/prompts/rulearena-nba/task.md").read_text())
+    prompt = template.substitute(rules="Read rules.txt", document_text="Transactions")
+    rules = InputFile("rules.txt", "\n".join(["a" * 25000, "b" * 24999, "c" * 50000, "d"]))
+    task = PublicTask("dcc_inline", prompt, files=(rules,))
+    files = public_output_contract(task)["source_requirements"]["files"]
+    assert files[0]["prefetch_breaks"] == [2, 3]
+    assert files[0]["total_lines"] == 4
+    assert "prefetch_breaks" not in public_output_contract(task, read_max_chars=0)["source_requirements"]["files"][0]

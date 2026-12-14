@@ -61,6 +61,11 @@ def source_audit_recovery_instruction(previous: Any, *, has_documents: bool) -> 
         + "; ".join(reported_claims or ["The previous audit has no clean complete native status."])
         + " "
     )
+    if previous.metadata.get("stop_reason") == "token_capped" and previous.metadata.get("new_required_lines") is True:
+        instruction += (
+            "The last response hit its token limit after new source lines were read. "
+            "Use the draft and visible originals, focus on unresolved checks and reserve space for the complete final answer. "
+        )
     if has_documents:
         return instruction + (
             "For RAG document enumeration, use the actual native pagination header: total_chunks is a chunk count, total_pages is ceil(total_chunks/page_size), "

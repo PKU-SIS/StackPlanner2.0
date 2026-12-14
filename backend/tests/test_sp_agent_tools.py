@@ -2885,3 +2885,67 @@ def test_think_label_middleware_stops_repeated_failed_web_searches():
     assert "No results found" in first.content
     assert "No results found" in second.content
     assert "WEB_SEARCH_ATTEMPTS_EXHAUSTED" in third.content
+
+
+def test_token_capped_file_auditor_gets_one_progress_retry():
+    from deerflow.sp.source_access import added_required_lines
+
+    path = "/mnt/user-data/uploads/rules.txt"
+    required = {"audit_agent": "researcher", "files": [{"path": path, "total_lines": 6}], "document_ids": []}
+    prior = {"run_id": "run", "reads": {path: [[1, 2], [3, 4]]}}
+    assert not added_required_lines(required, prior, {"reads": {path: [[1, 4], [7, 8]]}}, "run")
+    assert not added_required_lines(required, prior, {"reads": {"other": [[5, 6]]}}, "run")
+    assert added_required_lines(required, prior, {"reads": {path: [[3, 6]]}}, "run")
+    assert added_required_lines(required, prior, {"reads": {path: [[1, 2]]}}, "new")
+    stack = TaskMemoryStack()
+    for _ in range(2):
+        stack.append_delegate("Check the transaction", run_id="run", metadata={"target_agent": "researcher"})
+        observation = stack.append_observe(
+            "Partial audit", actor="researcher", run_id="run",
+            metadata={"stop_reason": "token_capped", "completion_status": "partial", "new_required_lines": True},
+        )
+    state = {"sp_loop_run_id": "run", "sp_task_contract": {"source_requirements": required}, "sp_task_memory": stack.to_dict()}
+    limit = SPFinishAvailabilityMiddleware._delegate_recovery_limit
+    assert limit(observation, state) == 3
+    assert limit(observation, {**state, "sp_recovery_limits": {"delegate": 2}}) == 2
+    assert limit(observation, {**state, "sp_loop_run_id": "other"}) == 2
+    request = _ModelRequestStub(tools=build_sp_control_tools(), state=state, messages=[HumanMessage(content="Audit")])
+    assert SPFinishAvailabilityMiddleware._public_source_audit_request(request, state) is not None
+    observation.metadata["new_required_lines"] = False
+    assert limit(observation, state) == 2
+    observation.metadata.update(new_required_lines=True, stop_reason="loop_capped")
+    assert limit(observation, state) == 2
+
+
+@pytest.mark.parametrize("last_range, expected_limit", [([1, 2], 2), ([2, 4], 3)])
+def test_capped_audit_uses_native_read_progress_only(last_range, expected_limit):
+    from deerflow.sp.actions import SPAction
+    from deerflow.sp.actions.handlers.base import HandlerContext
+    from deerflow.sp.actions.handlers.delegate import DelegateHandler
+
+    path = "/mnt/user-data/uploads/rules.txt"
+    stack = TaskMemoryStack()
+    required = {"audit_agent": "researcher", "files": [{"path": path, "total_lines": 4}], "document_ids": []}
+    state = {"sp_loop_run_id": "run", "sp_task_contract": {"source_requirements": required}, "messages": [HumanMessage(content="Audit")]}
+    for index, lines in enumerate(([1, 2], last_range)):
+        result = SPSubagentResult(
+            status=SPSubagentStatus.COMPLETED,
+            result="Incomplete draft",
+            task_id=f"audit-{index}",
+            stop_reason="token_capped",
+            completion_status="partial",
+            source_access={"reads": {path: [lines]}},
+            artifact_metadata={"new_required_lines": True},
+        )
+        action = SPAction.create("DELEGATE", target_agent="researcher", task="Audit the rules", stage="research", reason="Check the transaction")
+        handler = DelegateHandler(executor=SimpleNamespace(execute=lambda task: result))
+        handled = handler.handle(action, HandlerContext(state=state, stack=stack, thread_id="thread", run_id="run"))
+        state.update(handled.state_update)
+        state["sp_task_memory"] = stack.to_dict()
+
+    observation = SPFinishAvailabilityMiddleware._latest_delegate_observation(state)
+    assert SPFinishAvailabilityMiddleware._delegate_recovery_limit(observation, state) == expected_limit
+    request = _ModelRequestStub(tools=build_sp_control_tools(), state=state, messages=state["messages"])
+    followup = SPFinishAvailabilityMiddleware._public_source_audit_request(request, state)
+    assert (followup is not None) == (expected_limit == 3)
+    assert observation.metadata["completion_status"] == "partial"

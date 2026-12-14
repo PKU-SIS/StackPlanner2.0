@@ -489,7 +489,14 @@ async def prefetch_public_sources(
             if not reexpose_files and covered(files=[file]):
                 continue
             for start, end in _unread_line_ranges(lines, [] if reexpose_files else reads.get(path, [])):
-                await read_range(path, start, end)
+                for boundary in file.get("prefetch_breaks", []):
+                    if type(boundary) is int and start <= boundary < end:
+                        await read_range(path, start, boundary)
+                        start = boundary + 1
+                        if stopped or used >= maximum:
+                            break
+                if not stopped and used < maximum:
+                    await read_range(path, start, end)
     for document_id in required.get("document_ids", []):
         if not isinstance(document_id, str) or not document_id:
             continue

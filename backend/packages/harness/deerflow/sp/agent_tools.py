@@ -717,12 +717,7 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
 
     @staticmethod
     def _delegate_recovery_limit(observation: StackMemoryEntry | None, state: Mapping[str, Any] | None = None) -> int:
-        """Use only one retry after a specialist already hit a hard guard.
-
-        Token/turn/loop caps indicate that repeating the same stage is likely
-        to amplify cost rather than add evidence. Ordinary validation gaps
-        retain the wider three-attempt recovery budget.
-        """
+        """Allow one extra attempt for a token-capped file audit with new source coverage."""
 
         if observation is None:
             return recovery_limit(state, "delegate")
@@ -736,6 +731,15 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
         if _verification_found_environment_blocker(observation):
             return 1
         stop_reason = str(observation.metadata.get("stop_reason") or observation.metadata.get("subagent_stop_reason") or "").strip().lower()
+        if (
+            stop_reason == "token_capped"
+            and observation.actor == "researcher"
+            and observation.metadata.get("new_required_lines") is True
+            and state
+            and observation.run_id
+            and observation.run_id == state.get("sp_loop_run_id")
+        ):
+            return min(recovery_limit(state, "delegate"), recovery_limit(state, "capped_delegate") + 1)
         if stop_reason in {"token_capped", "turn_capped", "loop_capped"}:
             return recovery_limit(state, "capped_delegate")
         return recovery_limit(state, "delegate")

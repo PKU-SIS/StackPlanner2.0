@@ -19,7 +19,7 @@ from deerflow.sp.memory import StackMemoryEntry
 from deerflow.sp.output_contract import output_contract_gaps
 from deerflow.sp.public_format_repair import public_json_reconstruction_instruction
 from deerflow.sp.recovery import artifact_array_token_cap_instruction, is_token_capped_report_artifact, recovery_limit, report_public_format_errors, source_audit_recovery_instruction
-from deerflow.sp.source_access import merge_source_access, source_access_gaps
+from deerflow.sp.source_access import added_required_lines, merge_source_access, source_access_gaps
 from deerflow.sp.subagents import SPSubagentExecutorProtocol, SPSubagentResult, SPSubagentTask
 from deerflow.sp.subagents.dr2_adapter import coder_task_kind, coder_task_requires_implementation, is_data_processing_coder
 
@@ -760,6 +760,14 @@ class DelegateHandler:
         task.validate_protocol()
 
         result = self._executor.execute(task)
+        new_lines = (
+            action.target_agent == "researcher"
+            and result.stop_reason == "token_capped"
+            and isinstance(source_requirements, Mapping)
+            and source_requirements.get("audit_agent") == "researcher"
+            and not source_requirements.get("document_ids")
+            and added_required_lines(source_requirements, context.state.get("sp_source_access"), result.source_access, context.run_id)
+        )
         access = merge_source_access(context.state.get("sp_source_access"), {**(result.source_access or {}), "run_id": context.run_id})
         context = replace(context, state={**context.state, "sp_source_access": access})
         if action.target_agent in {"researcher", "reporter"}:
@@ -773,7 +781,7 @@ class DelegateHandler:
         if result.is_success:
             if policy is not None:
                 policy.prepare_result(task, result, context)
-            handled = self._handle_success(action, context, delegate_entry, result, task=task)
+            handled = self._handle_success(action, context, delegate_entry, result, task=task, new_lines=new_lines)
         else:
             handled = self._handle_failure(action, context, delegate_entry, result)
         handled.state_update["sp_source_access"] = access
@@ -862,6 +870,7 @@ class DelegateHandler:
         result: SPSubagentResult,
         *,
         task: SPSubagentTask,
+        new_lines: bool = False,
     ) -> HandlerResult:
         state_update: dict[str, Any] = {"sp_active_delegate_id": None}
         result.artifact_metadata["recovery_attempt"] = delegate_entry.metadata["recovery_attempt"]
@@ -1033,7 +1042,7 @@ class DelegateHandler:
             )
 
         completion_status = str(result.artifact_metadata.get("completion_status") or "complete").strip().lower()
-        if completion_status not in {"complete", "partial", "blocked"}:
+        if completion_status not in {"complete", "partial", "blocked"} or (result.stop_reason == "token_capped" and completion_status == "complete"):
             completion_status = "partial"
         evidence_gaps = result.artifact_metadata.get("evidence_gaps")
         normalized_gaps = [str(item) for item in evidence_gaps if str(item).strip()] if isinstance(evidence_gaps, list) else []
@@ -1089,6 +1098,8 @@ class DelegateHandler:
         for key in ("tool_names", "skill_names"):
             if isinstance(task.metadata.get(key), list):
                 acceptance_metadata[key] = list(task.metadata[key])
+        if new_lines:
+            acceptance_metadata["new_required_lines"] = True
         observe_entry = context.stack.append_observe(
             observe_content,
             actor=str(action.target_agent),
