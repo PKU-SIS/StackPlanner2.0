@@ -175,3 +175,21 @@ def source_access_gaps(state: Mapping[str, Any]) -> list[str]:
                 f"Required external source evidence remains unread: document_id={document_id}. Enumerate all pages with ragflow_retrieve(document_id=..., page_size=100); read complete chunk content, not a preview or a zero-match query."
             )
     return gaps
+
+
+def completed_inline_research(state: Mapping[str, Any]):
+    """Return current file-audit observations only after both native gates pass."""
+    from deerflow.sp.memory import TaskMemoryStack
+
+    contract = state.get("sp_task_contract") or {}
+    if not isinstance(contract, Mapping) or contract.get("delivery_mode") != "inline":
+        return []
+    required = contract.get("source_requirements")
+    if not isinstance(required, Mapping) or required.get("audit_agent") != "researcher" or not required.get("files") or required.get("document_ids"):
+        return []
+    if source_access_gaps(state) or public_audit_completion_gaps(state):
+        return []
+    return [
+        entry for entry in TaskMemoryStack.from_dict(state.get("sp_task_memory")).entries
+        if entry.run_id == state.get("sp_loop_run_id") and entry.actor == "researcher" and entry.action == "observe"
+    ]

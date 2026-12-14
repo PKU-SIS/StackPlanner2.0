@@ -207,6 +207,11 @@ def parser() -> argparse.ArgumentParser:
         help="Continue missing tasks only; recorded failures remain immutable",
     )
     p.add_argument(
+        "--enable-nba-conflict-review",
+        action="store_true",
+        help="Recheck one disagreement between valid NBA verdicts per run.",
+    )
+    p.add_argument(
         "--enable-post-read-verification",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -369,6 +374,7 @@ async def main_async(args) -> int:
         thinking=args.thinking,
         recover_qwen_tool_calls=args.recover_qwen_tool_calls,
         dataset_plugins=specs,
+        enable_nba_conflict_review=args.enable_nba_conflict_review,
         enable_post_read_verification=args.enable_post_read_verification,
         monotonic_post_read_fallback=args.monotonic_post_read_fallback,
         max_post_read_verifications=args.max_post_read_verifications,

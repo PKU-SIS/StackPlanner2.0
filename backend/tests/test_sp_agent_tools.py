@@ -2949,3 +2949,115 @@ def test_capped_audit_uses_native_read_progress_only(last_range, expected_limit)
     followup = SPFinishAvailabilityMiddleware._public_source_audit_request(request, state)
     assert (followup is not None) == (expected_limit == 3)
     assert observation.metadata["completion_status"] == "partial"
+
+
+def _inline_audit_review_state():
+    stack = TaskMemoryStack()
+    stack.append_observe("unread", actor="researcher", run_id="run", metadata={"completion_status": "partial"})
+    stack.append_observe("Answer: True. Illegal Operation: A. Problematic Team: B.", actor="researcher", run_id="run", result_ref="audit-1", metadata={"completion_status": "complete"})
+    return {
+        "sp_loop_run_id": "run",
+        "sp_non_interactive": True,
+        "sp_task_memory": stack.to_dict(),
+        "sp_task_contract": {
+            "mode": "benchmark",
+            "delivery_mode": "inline",
+            "output_parse_mode": "text",
+            "output_schema": {"type": "string", "pattern": r"^Answer: (?:False\.|True\. Illegal Operation: [AB]\. Problematic Team: [A-Z]\.)$"},
+            "source_requirements": {"audit_agent": "researcher", "files": [{"path": "rules", "total_lines": 2}]},
+        },
+        "sp_source_access": {"run_id": "run", "reads": {"rules": [[1, 2]]}},
+        "messages": [HumanMessage(content="Audit"), AIMessage(content="Answer: False.", id="draft")],
+    }
+
+
+def test_inline_audit_review_guidance_and_single_recheck():
+    state = _inline_audit_review_state()
+    mw = SPFinishAvailabilityMiddleware(enable_nba_conflict_review=True)
+    def prompt():
+        req = _ModelRequestStub(tools=build_sp_control_tools(), state=state, messages=state["messages"])
+        return mw._filter_request(req).messages[-1].content
+
+    assert "historical" in prompt() and "audit-1" in prompt()
+    assert SPFinishAvailabilityMiddleware().after_model(state, None) is None
+    update = mw.after_model(state, None)
+    assert update["jump_to"] == "model"
+    assert update["messages"][0].id == "draft"
+    state["messages"][-1] = update["messages"][0]
+    assert "counterevidence" in prompt()
+    state["messages"].append(AIMessage(content="Answer: False."))
+    assert asyncio.run(mw.aafter_model(state, None)) is None
+
+
+@pytest.mark.parametrize("case", ["same", "stale", "unread", "ambiguous", "disabled", "truncated", "other_schema", "pending"])
+def test_inline_audit_review_exclusions(case):
+    state = _inline_audit_review_state()
+    obs = state["sp_task_memory"]["entries"][-1]
+    if case == "same":
+        obs["content"] = "Answer: False."
+    elif case == "stale":
+        obs["run_id"] = "older"
+    elif case == "unread":
+        state["sp_source_access"]["reads"] = {}
+    elif case == "ambiguous":
+        obs["content"] = "Answer: False.\n" + obs["content"]
+    elif case == "truncated":
+        state["messages"][-1].response_metadata["finish_reason"] = "length"
+    elif case == "other_schema":
+        state["sp_task_contract"]["output_schema"] = {"type": "string"}
+    elif case == "pending":
+        stack = TaskMemoryStack.from_dict(state["sp_task_memory"])
+        stack.append_delegate("Recheck", run_id="run", metadata={"target_agent": "researcher"})
+        state["sp_task_memory"] = stack.to_dict()
+    mw = SPFinishAvailabilityMiddleware(enable_nba_conflict_review=True, enable_post_read_verification=case != "disabled")
+    assert mw._nba_conflict_update(state) is None
+
+
+def test_inline_audit_review_requires_bound_first_check():
+    from deerflow.sp.actions import ActionType, SPAction, build_default_action_router
+
+    state = _inline_audit_review_state()
+    state["sp_last_handler_result"] = {"next_step": "continue", "action_type": "DELEGATE", "target_agent": "researcher", "stage": "research"}
+    router = build_default_action_router()
+    action = SPAction.create(ActionType.DELEGATE, stage="research", target_agent="researcher", task="Check operation A against the exception", reason="Check team B", input_refs=["audit-1"], metadata={"verification_only": True})
+    def blocked():
+        return router._delegation_policy_result(action, state, run_id="run") is not None
+
+    assert blocked()
+    state["sp_allow_auditor_recheck"] = True
+    assert not blocked()
+    action.input_refs = ["older"]
+    assert blocked()
+    action.input_refs = ["audit-1"]
+    action.metadata.clear()
+    assert blocked()
+    action.metadata["verification_only"] = True
+    stack = TaskMemoryStack.from_dict(state["sp_task_memory"])
+    stack.append_delegate("Review", run_id="run", metadata={"target_agent": "researcher"})
+    stack.append_observe("Done", actor="researcher", run_id="run", result_ref="audit-2", metadata={"completion_status": "complete"})
+    state["sp_task_memory"] = stack.to_dict()
+    action.input_refs = ["audit-2"]
+    assert blocked()
+
+
+@pytest.mark.parametrize("enabled,parallel", [(True, False), (False, False), (True, True)])
+def test_inline_audit_review_tool_boundary(enabled, parallel):
+    calls = []
+
+    class Executor:
+        def execute(self, task):
+            calls.append(task)
+            return SPSubagentResult(status=SPSubagentStatus.COMPLETED, result="Answer: False.", task_id="check")
+
+    state = _inline_audit_review_state()
+    state["sp_last_handler_result"] = {"next_step": "continue", "action_type": "DELEGATE", "target_agent": "researcher", "stage": "research"}
+    args = {
+        "target_agent": "researcher", "stage": "verification", "task": "Recheck the exception for team B",
+        "input_refs": ["audit-1"], "metadata": {"verification_only": True},
+    }
+    call = {"name": "sp_delegate", "id": "check", "args": args}
+    state["messages"][-1] = AIMessage(content="", tool_calls=[call, {**call, "id": "other"}] if parallel else [call])
+    request = SimpleNamespace(tool_call=call, state=state, runtime=SimpleNamespace(context={"thread_id": "thread", "run_id": "run"}))
+    middleware = SPControlActionMiddleware(executor_provider=lambda *_: Executor(), allow_auditor_recheck=enabled)
+    middleware.wrap_tool_call(request, lambda _: pytest.fail("unexpected native handler"))
+    assert len(calls) == int(enabled and not parallel)

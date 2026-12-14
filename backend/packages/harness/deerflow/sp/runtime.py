@@ -884,6 +884,7 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
         outer_middlewares=[
             SPFinishAvailabilityMiddleware(
                 enable_post_read_verification=enable_post_read_verification,
+                enable_nba_conflict_review=runtime.get("sp_enable_nba_conflict_review") is True,
                 max_post_read_verifications=max_post_read_verifications,
                 monotonic_post_read_fallback=monotonic_post_read_fallback,
             )
@@ -907,7 +908,10 @@ def make_sp_agent(config: RunnableConfig, *, app_config: AppConfig | None = None
             SPTerminalActionMiddleware(),
             SPAcknowledgementMiddleware(),
             SPActionBudgetMiddleware(max_actions=max_central_actions),
-            SPControlActionMiddleware(executor_provider=executor_provider),
+            SPControlActionMiddleware(
+                executor_provider=executor_provider,
+                allow_auditor_recheck=enable_post_read_verification and max_post_read_verifications > 0,
+            ),
             SPThinkLabelMiddleware(),
             SubagentLimitMiddleware(
                 max_concurrent=max_parallel_delegates,

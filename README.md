@@ -537,8 +537,18 @@ not infer findings, require nonempty predictions or replace semantic auditing.
 When no finalizable artifact exists, Central receives the actual binding protocol:
 `sp_finish` is unavailable and completed conversational audits return ordinary
 final assistant content in the requested public shape. After a clean public
-audit and complete source coverage, Central's control tools are removed for
-that final response. File-producing requests retain native artifact finalization.
+audit and complete source coverage, Central can request bounded verification
+while budget remains. After that, Central returns plain text without control
+tools. File-producing requests retain native artifact finalization.
+
+For inline file audits, earlier read warnings become historical once the
+researcher completes the audit and file coverage passes. A first focused
+researcher recheck must cite the latest result in `input_refs` and set
+`metadata.verification_only` to true to repeat the same stage directly.
+With post-read verification enabled, `--enable-nba-conflict-review` allows
+one additional decision when valid NBA verdicts disagree and verification
+budget remains. It defaults to off and never selects the answer.
+
 The host public contract records `delivery_mode`: FinAuditing/NBA use `inline`,
 CLAUSE uses `artifact`. Conditional transport guidance cannot turn an inline
 answer into a file request. Incidental specialist artifacts remain context for

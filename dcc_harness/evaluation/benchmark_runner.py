@@ -333,6 +333,7 @@ class Settings:
     central_timeout: float | None = None
     central_retry_timeout: float | None = None
     enable_post_read_verification: bool = True
+    enable_nba_conflict_review: bool = False
     monotonic_post_read_fallback: bool = True
     max_post_read_verifications: int = 2
     skip_empty_memory_preflight: bool = True
@@ -523,6 +524,7 @@ async def _run_task(
             "model_name": app.models[0].name,
             "max_concurrent_subagents": settings.max_concurrent_subagents,
             "sp_max_actions": settings.max_iterations,
+            "sp_enable_nba_conflict_review": settings.enable_nba_conflict_review,
             "sp_enable_post_read_verification": settings.enable_post_read_verification,
             "sp_monotonic_post_read_fallback": settings.monotonic_post_read_fallback,
             "sp_max_post_read_verifications": settings.max_post_read_verifications,

@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import re
+import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from threading import Lock
@@ -44,7 +45,7 @@ from deerflow.sp.memory import StackMemoryEntry, TaskMemoryStack
 from deerflow.sp.output_contract import output_contract_gaps, public_abstention_reason
 from deerflow.sp.public_format_repair import augment_public_format_request, public_format_repair_update
 from deerflow.sp.recovery import artifact_array_token_cap_instruction, recovery_limit, source_audit_recovery_instruction
-from deerflow.sp.source_access import public_audit_completion_gaps, source_access_gaps
+from deerflow.sp.source_access import completed_inline_research, public_audit_completion_gaps, source_access_gaps
 from deerflow.sp.subagents import SPSubagentExecutorProtocol
 from deerflow.sp.subagents.dr2_adapter import is_data_processing_coder, observation_requires_code_recovery
 from deerflow.subagents.status_contract import (
@@ -549,9 +550,11 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
         *,
         enable_post_read_verification: bool = True,
         max_post_read_verifications: int = 2,
+        enable_nba_conflict_review: bool = False,
         monotonic_post_read_fallback: bool = True,
     ) -> None:
         super().__init__()
+        self._enable_nba_conflict_review = enable_nba_conflict_review
         self._enable_post_read_verification = bool(enable_post_read_verification)
         self._max_post_read_verifications = max(0, int(max_post_read_verifications))
         self._monotonic_post_read_fallback = bool(monotonic_post_read_fallback)
@@ -1507,6 +1510,26 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
                 for candidate in active_tools
                 if getattr(candidate, "name", None) in {"sp_delegate"}
             ]
+        audit_note = ""
+        audits = completed_inline_research(state) if audit_complete else []
+        if audits:
+            if any(item.metadata.get("completion_status") in {"partial", "blocked"} for item in audits[:-1]):
+                audit_note += (
+                    "Earlier researcher warnings about unread or truncated required files are historical. "
+                    "The latest audit covers those files. Keep the evidence and check the reasoning independently. "
+                )
+            if can_verify_inline and not self._post_read_verification_count(state) and audits[-1].result_ref:
+                audit_note += (
+                    'For one focused researcher recheck, specify the disputed point, target_agent="researcher", '
+                    'stage="research", metadata={"verification_only": true}, '
+                    f"input_refs={json.dumps([audits[-1].result_ref])}. "
+                )
+            last_ai = next((msg for msg in reversed(request.messages) if isinstance(msg, AIMessage)), None)
+            if last_ai and last_ai.additional_kwargs.get("sp_nba_review_run") == state.get("sp_loop_run_id"):
+                audit_note += (
+                    "Your draft and the latest researcher verdict disagree. Check the operation, team, applicable "
+                    "rule, exceptions and counterevidence. Either verdict may be wrong. Decide independently. "
+                )
         note = HumanMessage(
             name="sp_text_delivery_protocol",
             content=(
@@ -1516,6 +1539,7 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
                 "Do not emit FINISH/sp_finish calls, control JSON, pseudo tools, or an outer action envelope. "
                 "When emitting the final answer, output ONLY the exact raw value matching the public output schema, "
                 "with no reasoning preamble, markdown bolding, or commentary. "
+                + audit_note
                 + (
                     "The designated auditor has completed its initial source read. Before emitting the final answer, check whether the task "
                     "involves multi-step arithmetic, cap/threshold comparisons, cross-file taxonomy checks, or ambiguous operation/entity "
@@ -1847,9 +1871,56 @@ class SPFinishAvailabilityMiddleware(AgentMiddleware[AgentState]):
         )
         return {"messages": [guarded]}
 
+    def _nba_conflict_update(self, state: Mapping[str, Any]) -> dict[str, Any] | None:
+        if not self._enable_nba_conflict_review or not self._enable_post_read_verification:
+            return None
+        contract = state.get("sp_task_contract") or {}
+        if not isinstance(contract, Mapping) or contract.get("mode") != "benchmark":
+            return None
+        schema = contract.get("output_schema") or {}
+        pattern = schema.get("pattern") if isinstance(schema, Mapping) else None
+        if not isinstance(pattern, str):
+            return None
+        if contract.get("output_parse_mode") != "text" or "Illegal Operation:" not in pattern or "Problematic Team:" not in pattern:
+            return None
+        messages = state.get("messages") or []
+        draft = messages[-1] if messages else None
+        if not isinstance(draft, AIMessage) or draft.tool_calls or draft.invalid_tool_calls:
+            return None
+        extra = draft.additional_kwargs
+        if (
+            extra.get("error_type") or extra.get("hide_from_ui") or extra.get("stackplanner_generated")
+            or draft.response_metadata.get("finish_reason") in {"length", "max_tokens", "content_filter"}
+            or (extra.get("stackplanner") or {}).get("status") in {"incomplete", "recovery_required", "action_capped", "blocked"}
+        ):
+            return None
+        run_id = state.get("sp_loop_run_id")
+        if not run_id or any(isinstance(msg, AIMessage) and msg.additional_kwargs.get("sp_nba_review_run") == run_id for msg in messages):
+            return None
+        if self._post_read_verification_count(state) >= self._max_post_read_verifications:
+            return None
+        audits = completed_inline_research(state)
+        if not audits:
+            return None
+
+        def verdict(text: str) -> str | None:
+            if not text or output_contract_gaps(state, text) or len(re.findall(r"(?i)answer[ \t]*:", text)) != 1:
+                return None
+            match = re.search(r"(?m)^Answer: (False\.|True\. Illegal Operation: [A-Z]\. Problematic Team: [A-Z]\.)\s*\Z", text)
+            return match[1] if match else None
+
+        proposed = verdict(message_to_text(draft))
+        observed = verdict(audits[-1].content)
+        if not proposed or not observed or proposed == observed:
+            return None
+        marked = draft.model_copy(update={"id": draft.id or str(uuid.uuid4()), "additional_kwargs": {**extra, "sp_nba_review_run": run_id}})
+        return {"messages": [marked], "jump_to": "model"}
+
     def _monotonic_after_model_guard(self, state: AgentState, runtime: Any) -> dict[str, Any] | None:
         if isinstance(state, Mapping) and self._has_terminal_abstention(state):
             return None
+        if isinstance(state, Mapping) and (review := self._nba_conflict_update(state)):
+            return review
         if (
             self._enable_post_read_verification
             and self._monotonic_post_read_fallback
@@ -2437,7 +2508,8 @@ class SPControlActionMiddleware(AgentMiddleware[AgentState]):
 
     state_schema = AgentState
 
-    def __init__(self, *, executor_provider: SPExecutorProvider | None = None) -> None:
+    def __init__(self, *, executor_provider: SPExecutorProvider | None = None, allow_auditor_recheck: bool = False) -> None:
+        self._allow_auditor_recheck = allow_auditor_recheck
         super().__init__()
         self._executor_provider = executor_provider
         self._summary_run_lock = Lock()
@@ -2509,6 +2581,15 @@ class SPControlActionMiddleware(AgentMiddleware[AgentState]):
                 }
         executor = self._executor_provider(request.state, runtime) if self._executor_provider is not None else None
         router = build_default_action_router(delegate_executor=executor, memory_recall_executor=executor)
+        if payload.get("target_agent") == "researcher":
+            effective_state = {
+                **effective_state,
+                "sp_allow_auditor_recheck": (
+                    self._allow_auditor_recheck
+                    and not _has_parallel_nonterminal_sp_action(effective_state, current_tool_call_id=tool_call_id)
+                    and not SPFinishAvailabilityMiddleware._post_read_verification_count(effective_state)
+                ),
+            }
         result = router.execute(payload, state=effective_state, thread_id=thread_id, run_id=run_id)
         if reserved_summary and result.next_step.startswith("error"):
             with self._summary_run_lock:

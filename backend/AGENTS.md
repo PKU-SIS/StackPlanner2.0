@@ -1227,6 +1227,10 @@ never private dataset metadata, and preserve its original text output format.
 When FINISH is unbound, dynamically explain ordinary final assistant delivery;
 strip Central controls only for clean completed public audits without artifact
 obligations. Preserve native file finalization and duplicate-role checkpoints.
+For inline file audits, keep historical warnings in memory. Only supersede
+read warnings after both current-run gates pass. Require the latest result
+reference for the first same-stage researcher verification exception.
+Keep NBA conflict review opt-in, once per run, and independent of gold labels.
 
 Public `delivery_mode` is authoritative over conversational file-request regexes
 and propagates through bounded task context. FinAuditing/NBA stay inline even

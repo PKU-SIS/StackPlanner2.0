@@ -30,6 +30,7 @@ from deerflow.sp.memory import (
     select_correction_review_candidates,
 )
 from deerflow.sp.memory.stack import DEFAULT_SUMMARIZE_MIN_PROGRESS_ENTRIES
+from deerflow.sp.source_access import completed_inline_research
 from deerflow.sp.subagents import SPSubagentExecutorProtocol
 from deerflow.sp.subagents.dr2_adapter import is_data_processing_coder, observation_requires_code_recovery
 
@@ -712,6 +713,19 @@ class ActionRouter:
         )
         if latest_observation is not None and str(latest_observation.metadata.get("completion_status") or "").strip().lower() in {"partial", "blocked"}:
             return None
+
+        if (
+            action.target_agent == "researcher"
+            and run_id == state.get("sp_loop_run_id")
+            and state.get("sp_allow_auditor_recheck") is True
+            and action.metadata.get("verification_only") is True
+            and (action.task or "").strip()
+        ):
+            audits = completed_inline_research(state)
+            if audits and audits[-1].result_ref and audits[-1].result_ref in action.input_refs and not any(
+                entry.metadata.get("completion_status") == "complete" for entry in audits[:-1]
+            ):
+                return None
 
         content = f"Blocked a consecutive delegation to {action.target_agent}. CentralAgent must inspect the previous result with THINK, REFLECT, REPLAN, or SUMMARIZE before delegating to the same specialist again."
         entry = StackMemoryEntry(
