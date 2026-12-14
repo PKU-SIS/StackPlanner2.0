@@ -558,13 +558,18 @@ below the generic large-result threshold. This includes short FinAuditing values
 and CLAUSE arrays. Structured envelope artifacts remain JSON when saved; the
 observed-source requirements still apply to empty and nonempty answers alike.
 
+For inline NBA tasks, the format check uses the operation letters listed in the
+public scenario. An unknown letter triggers the existing correction prompt.
+If the list is ambiguous, the general NBA answer format still applies.
+
 Public source prefetch is opt-in. The trusted run configuration may set
 `sp_source_prefetch_enabled`, `sp_source_prefetch_tokenizer` (an existing local
 Transformers tokenizer directory), `sp_source_prefetch_context_tokens`, and
 `sp_source_prefetch_response_tokens`. Only the public contract's audit agent
 prefetches its declared uploaded files and scoped document IDs. The host executes
 the policy-filtered native tools through their ordinary tool interceptors and
-records explicitly marked calls/results. It counts the actual tokenizer chat
+records explicitly marked calls/results. It decodes JSON tool arguments into
+objects for the tokenizer only. It counts the actual tokenizer chat
 template, exposed tool schemas and generation prefix, reserving the configured
 reply budget plus 2,048 tokens. Oversized results use native lossless
 externalization and real line reads; unread previews never satisfy source gates.

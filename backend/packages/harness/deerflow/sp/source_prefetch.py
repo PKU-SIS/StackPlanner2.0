@@ -65,9 +65,35 @@ def count_source_prompt_tokens(messages: list, tools: list, settings: SourcePref
     schemas = [convert_to_openai_tool(tool) for tool in tools]
     converted = convert_to_openai_messages(messages)
     kwargs = {"enable_thinking": thinking_enabled} if thinking_enabled is not None else {}
+    return count_chat_tokens(settings.tokenizer, converted, schemas, kwargs)
+
+
+def count_chat_tokens(path: str, messages: list, tools: list | None, options: dict) -> int:
+    # Chat templates iterate argument objects. Preserve JSON strings on the wire.
+    converted = []
+    for message in messages:
+        if message.get("tool_calls"):
+            calls = []
+            for call in message["tool_calls"]:
+                function = call.get("function", {})
+                args = function.get("arguments")
+                if isinstance(args, str):
+                    args = json.loads(args)
+                    if not isinstance(args, dict):
+                        raise ValueError("Expected a JSON object for tool arguments")
+                    call = {**call, "function": {**function, "arguments": args}}
+                calls.append(call)
+            message = {**message, "tool_calls": calls}
+        converted.append(message)
     with _TOKENIZER_LOCK:
-        tokenizer = _cached_tokenizer(settings.tokenizer)
-        return len(tokenizer.apply_chat_template(converted, tools=schemas, tokenize=True, add_generation_prompt=True, **kwargs))
+        tokenizer = _cached_tokenizer(path)
+        encoded = tokenizer.apply_chat_template(converted, tools=tools, tokenize=True, add_generation_prompt=True, **options)
+        token_ids = encoded["input_ids"] if isinstance(encoded, Mapping) else encoded
+        if token_ids and isinstance(token_ids[0], list | tuple):
+            if len(token_ids) != 1:
+                raise ValueError("Source prompt token counting requires exactly one input sequence")
+            token_ids = token_ids[0]
+        return len(token_ids)
 
 
 def mark_prefetch_model_visibility(messages: list, captured: list[dict]) -> None:

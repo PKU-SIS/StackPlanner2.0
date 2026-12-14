@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from string import Template
@@ -80,6 +81,34 @@ def _has_public_nba_instructions(body: str) -> bool:
     return True
 
 
+def _nba_schema(task: PublicTask) -> dict:
+    schema = {"type": "string", "pattern": _NBA_FINAL_VERDICT_PATTERN}
+    # Only bind labels from the scenario rendered in the published template.
+    _, before, after = _published_nba_parts()
+    if task.benchmark != "dcc_inline" or not task.document or before + task.document + after not in task.prompt:
+        return schema
+    sections = re.split(r"(?m)^Operations:[ \t]*\r?$", task.document)
+    if len(sections) != 2:
+        return schema
+    labels = []
+    for line in sections[1].splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"([A-Z])\.[ \t]+\S.*", line)
+        if not match or match[1] in labels:
+            return schema
+        labels.append(match[1])
+    if labels:
+        schema["pattern"] = _NBA_FINAL_VERDICT_PATTERN.replace(
+            "Illegal Operation: [A-Z]", f"Illegal Operation: [{''.join(labels)}]"
+        )
+        schema["description"] = (
+            f"For a violation, use one operation from this scenario ({', '.join(labels)}). "
+            "Verify the responsible team against the transaction and the rules."
+        )
+    return schema
+
+
 def public_output_contract(task: PublicTask) -> dict:
     if task.benchmark == "clause":
         return {
@@ -135,10 +164,7 @@ def public_output_contract(task: PublicTask) -> dict:
         else {
             "allow_abstention": True,
             "output_parse_mode": "text",
-            "output_schema": {
-                "type": "string",
-                "pattern": _NBA_FINAL_VERDICT_PATTERN,
-            },
+            "output_schema": _nba_schema(task),
         }
     )
     contract["delivery_mode"] = "inline"

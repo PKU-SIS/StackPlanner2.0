@@ -1175,6 +1175,8 @@ original content survives native summarization and input trimming; source access
 ignores unobserved host results. Also honor the native summarizer's actual
 trigger while filling the initial prompt. Do not treat host execution by itself
 as observation by the model.
+Keep tool arguments as objects during local template rendering and preserve
+the original wire payload. Count one sequence of input IDs.
 Do not infer audit quality or add generated findings during prefetch. Tests are
 `test_sp_source_prefetch.py`, provider context tests and executor failure capture.
 

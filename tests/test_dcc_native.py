@@ -557,6 +557,43 @@ def test_clause_source_contract_requires_full_document_and_preserves_audit_role(
         assert output_contract_gaps({"sp_task_contract": contract}, text)
 
 
+def test_nba_repairs_unknown_operation_from_public_scenario():
+    from string import Template
+
+    from dcc_harness.data import PublicTask
+    from dcc_harness.preprocessing.output_contracts import public_output_contract
+    from deerflow.sp.output_contract import output_contract_gaps
+    from deerflow.sp.public_format_repair import augment_public_format_request, public_format_repair_update
+    from langchain_core.messages import AIMessage
+
+    template = Template((ROOT / "configs/dcc/prompts/rulearena-nba/task.md").read_text())
+    scenario = "Team Situations:\nTeam Z has cap space.\nOperations:\nA. Team A signs a player.\nC. Team B trades a player."
+    prompt = template.substitute(rules="B. A rule, not an operation.", document_text=scenario)
+    contract = public_output_contract(PublicTask("dcc_inline", prompt, document=scenario))
+    state = {"sp_task_contract": contract}
+    verdict = "Answer: True. Illegal Operation: {}. Problematic Team: Z."
+    assert output_contract_gaps(state, verdict.format("B"))
+    assert output_contract_gaps(state, verdict.format("R"))
+    assert "A, C" in contract["output_schema"]["description"]
+    assert not output_contract_gaps(state, verdict.format("A"))
+    assert not output_contract_gaps(state, verdict.format("C"))
+    assert not output_contract_gaps(state, "Answer: False.")
+
+    draft = AIMessage(content=verdict.format("R"))
+    update = public_format_repair_update({"messages": [draft]}, contract)
+    assert update["jump_to"] == "model"
+    request = SimpleNamespace(messages=update["messages"], override=SimpleNamespace)
+    feedback = augment_public_format_request(request).messages[-1].content
+    assert "A, C" in feedback
+    assert draft.content == verdict.format("R")
+
+    # A partially parsed list cannot safely restrict the answer space.
+    ambiguous = scenario + "\nD) Team D signs a player."
+    prompt = template.substitute(rules="Rules", document_text=ambiguous)
+    fallback = public_output_contract(PublicTask("dcc_inline", prompt, document=ambiguous))
+    assert not output_contract_gaps({"sp_task_contract": fallback}, verdict.format("D"))
+
+
 def test_public_nba_template_requires_complete_uploaded_rules_without_private_routing():
     from string import Template
 

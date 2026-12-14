@@ -28,6 +28,21 @@ def test_prefetch_is_opt_in_and_requires_explicit_private_budget_configuration()
     assert settings.context_tokens == 73728
 
 
+@pytest.mark.parametrize("ids", [[1, 2, 3], [[1, 2, 3]]])
+def test_prefetch_counts_tokens_with_tool_arguments(monkeypatch, ids):
+    from deerflow.sp import source_prefetch
+
+    class Tokenizer:
+        def apply_chat_template(self, messages, **kwargs):
+            assert messages[1]["tool_calls"][0]["function"]["arguments"] == {"path": "rules.txt"}
+            return {"input_ids": ids, "attention_mask": [1, 1, 1]}
+
+    monkeypatch.setattr(source_prefetch, "_cached_tokenizer", lambda _: Tokenizer())
+    call = {"name": "read_file", "args": {"path": "rules.txt"}, "id": "read-1"}
+    messages = [HumanMessage(content="Audit"), source_prefetch.AIMessage(content="", tool_calls=[call])]
+    assert source_prefetch.count_source_prompt_tokens(messages, [], _settings()) == 3
+
+
 def test_token_counter_includes_real_chat_template_tools_and_generation_prefix(monkeypatch):
     from deerflow.sp import source_prefetch
 
