@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from deerflow.config.app_config import AppConfig
 from deerflow.models.vllm_provider import VllmChatModel
 from deerflow.sp.agent_tools import (
@@ -34,6 +36,37 @@ from dcc_harness.evaluation.benchmark_runner import (
 from scripts.infer_sp_benchmarks import parser as build_infer_parser
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_local_token_budget_counts_rendered_request(monkeypatch):
+    from deerflow.sp import source_prefetch
+
+    class Tokenizer:
+        def apply_chat_template(self, messages, **kwargs):
+            assert kwargs["add_generation_prompt"] and kwargs["enable_thinking"] is False
+            assert kwargs["tools"][0]["function"]["name"] == "read_file"
+            return {"input_ids": [1] * 1000}
+
+    monkeypatch.setattr(source_prefetch, "_cached_tokenizer", lambda _: Tokenizer())
+    monkeypatch.setenv("SP_VLLM_TOKENIZER", "local-tokenizer")
+    model = BenchmarkVllmChatModel(model="test", api_key="EMPTY", base_url="http://localhost/v1", max_tokens=8192)
+    tools = [{"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}]
+
+    def request(window):
+        monkeypatch.setenv("SP_VLLM_CONTEXT_WINDOW", str(window))
+        body = model._get_request_payload(
+            [HumanMessage(content="R" * 90000)], tools=tools, extra_body={"chat_template_kwargs": {"enable_thinking": False}}
+        )
+        return body.get("max_completion_tokens") or body.get("max_tokens")
+
+    assert request(32768) == 8192
+    assert request(1500) == 244
+    with pytest.raises(ValueError, match="context"):
+        request(1256)
+
+    # A rough estimate can exceed the entire window for a valid prompt.
+    monkeypatch.delenv("SP_VLLM_TOKENIZER")
+    assert request(1500) == 8192
 
 
 class _DummyRequest:

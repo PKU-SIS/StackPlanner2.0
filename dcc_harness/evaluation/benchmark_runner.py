@@ -173,6 +173,31 @@ def _clasp_emit_call_record(model_self: Any, wire_req: dict[str, Any] | None, me
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
+def _limit_output(payload: dict) -> None:
+    key = "max_tokens" if isinstance(payload.get("max_tokens"), int) else "max_completion_tokens"
+    requested = payload.get(key)
+    if not isinstance(requested, int) or requested <= 0:
+        return
+    window = int(os.environ.get("SP_VLLM_CONTEXT_WINDOW", "65536"))
+    messages = payload.get("messages", [])
+    tokenizer = os.environ.get("SP_VLLM_TOKENIZER")
+    if tokenizer:
+        from deerflow.sp.source_prefetch import count_chat_tokens
+
+        extra = payload.get("extra_body") or {}
+        options = extra.get("chat_template_kwargs", payload.get("chat_template_kwargs", {}))
+        count = count_chat_tokens(tokenizer, messages, payload.get("tools"), options or {})
+        remaining = window - count - 256
+        if remaining <= 0:
+            raise ValueError("No output tokens available in the configured context window")
+        payload[key] = min(requested, remaining)
+    else:
+        estimate = len(str(messages)) // 3
+        remaining = window - estimate - 256
+        if estimate + requested > window and remaining >= 512:
+            payload[key] = min(requested, remaining)
+
+
 class _LoopLocalTransport:
     """Keep native model behavior while isolating its asynchronous pool."""
 
@@ -191,38 +216,21 @@ class _LoopLocalTransport:
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
         base_url = str(getattr(self, "openai_api_base", "") or "")
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
-        if "api.deepseek.com" not in base_url and "api.openai.com" not in base_url and isinstance(payload, dict):
-            # Clamp max_tokens against configured context headroom on very large prompts
-            # without ever stripping max_tokens to unbounded (which would let a single
-            # subagent turn generate until context exhaustion).
-            ctx_limit = int(os.environ.get("SP_VLLM_CONTEXT_WINDOW", "65536"))
-            est_prompt_tokens = len(str(payload.get("messages", ""))) // 3
-            token_key = "max_tokens" if isinstance(payload.get("max_tokens"), int) else ("max_completion_tokens" if isinstance(payload.get("max_completion_tokens"), int) else None)
-            cur_max = payload.get(token_key) if token_key else None
-            if isinstance(cur_max, int) and cur_max > 0 and est_prompt_tokens + cur_max > ctx_limit:
-                remaining = ctx_limit - est_prompt_tokens - 256
-                if remaining >= 512:
-                    payload[token_key] = min(cur_max, remaining)
-                else:
-                    payload.pop("max_tokens", None)
-                    payload.pop("max_completion_tokens", None)
         spec = self.request_adapter_spec
-        if not spec:
-            if _interface_recording_enabled() and isinstance(payload, dict):
-                _CLASP_LAST_WIRE_REQ.set(_clasp_copy.deepcopy(payload))
-            return payload
-        from importlib import import_module
+        if spec:
+            from importlib import import_module
 
-        module, separator, attribute = spec.partition(":")
-        if not separator or not module or not attribute:
-            raise ValueError("model request adapter must use module:attribute")
-        adapter = getattr(import_module(module), attribute)
-        result = adapter(payload)
-        if not isinstance(result, dict):
-            raise ValueError("model request adapter must return a request object")
-        if _interface_recording_enabled():
-            _CLASP_LAST_WIRE_REQ.set(_clasp_copy.deepcopy(result))
-        return result
+            module, separator, attribute = spec.partition(":")
+            if not separator or not module or not attribute:
+                raise ValueError("model request adapter must use module:attribute")
+            payload = getattr(import_module(module), attribute)(payload)
+            if not isinstance(payload, dict):
+                raise ValueError("model request adapter must return a request object")
+        if "api.deepseek.com" not in base_url and "api.openai.com" not in base_url and isinstance(payload, dict):
+            _limit_output(payload)
+        if _interface_recording_enabled() and isinstance(payload, dict):
+            _CLASP_LAST_WIRE_REQ.set(_clasp_copy.deepcopy(payload))
+        return payload
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if not _interface_recording_enabled() or _CLASP_IN_CALL.get():

@@ -562,6 +562,11 @@ For inline NBA tasks, the format check uses the operation letters listed in the
 public scenario. An unknown letter triggers the existing correction prompt.
 If the list is ambiguous, the general NBA answer format still applies.
 
+Set `SP_VLLM_TOKENIZER` to the local tokenizer directory matching the served
+model to budget the final DCC request with its chat template and tools.
+This mode reserves 256 tokens within `SP_VLLM_CONTEXT_WINDOW`. With no
+tokenizer configured, the runner estimates the prompt length from characters.
+
 Public source prefetch is opt-in. The trusted run configuration may set
 `sp_source_prefetch_enabled`, `sp_source_prefetch_tokenizer` (an existing local
 Transformers tokenizer directory), `sp_source_prefetch_context_tokens`, and
