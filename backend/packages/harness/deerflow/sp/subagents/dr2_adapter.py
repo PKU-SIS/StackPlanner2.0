@@ -156,18 +156,20 @@ def render_sp_subagent_prompt(task: SPSubagentTask) -> str:
         # avoid leaking unselected planning tasks back into the model prompt.
         payload["metadata"] = {key: value for key, value in task.metadata.items() if key != "report_draft_basis"}
     prefix = None
-    if (task.subagent_type == "researcher" and task.metadata.get("report_role") == "researcher"
-            and task.metadata.get("report_id") and task.metadata.get("report_output_continuation")):
+    if task.subagent_type == "researcher" and task.metadata.get("report_role") == "researcher" and task.metadata.get("report_id") and task.metadata.get("report_output_continuation"):
         continuation = task.context_refs.get("research_continuation")
         if isinstance(continuation, Mapping) and isinstance(continuation.get("prefix"), str):
             prefix = continuation["prefix"]
             # This is a rendering change only. Keep the authoritative task and
             # saved body untouched; do not present Markdown as a JSON string
             # whose escaped newlines can be copied into the missing suffix.
-            payload["context_refs"] = {**task.context_refs, "research_continuation": {
-                **{key: value for key, value in continuation.items() if key != "prefix"},
-                "prefix_location": "Exact raw Markdown between the saved-prefix markers below.",
-            }}
+            payload["context_refs"] = {
+                **task.context_refs,
+                "research_continuation": {
+                    **{key: value for key, value in continuation.items() if key != "prefix"},
+                    "prefix_location": "Exact raw Markdown between the saved-prefix markers below.",
+                },
+            }
     prompt = "\n".join(
         [
             "<sp-subagent-task>",
@@ -183,7 +185,9 @@ def render_sp_subagent_prompt(task: SPSubagentTask) -> str:
                 "recovery when the contract is not satisfied."
             ),
             *(
-                [
+                ["Finish with a short plain-language summary of saved edits and unresolved requests. The program reads saved drafts; no JSON artifact or task_result envelope is required."]
+                if task.metadata.get("report_writer_first")
+                else [
                     CONTINUE_INSTRUCTION
                     if task.metadata.get("report_output_continuation")
                     else REPAIR_INSTRUCTION
@@ -215,9 +219,7 @@ def render_sp_subagent_prompt(task: SPSubagentTask) -> str:
             "return only the remaining characters of that token. Do not repeat any prefix text. "
             "Use actual line breaks, not JSON escape sequences. "
             "The line break separating the end marker is not part of the prefix. "
-            "Return only the missing suffix, without these markers.\n"
-            + "--- BEGIN " + marker + " ---\n" + prefix
-            + "\n--- END " + marker + " ---"
+            "Return only the missing suffix, without these markers.\n" + "--- BEGIN " + marker + " ---\n" + prefix + "\n--- END " + marker + " ---"
         )
     return prompt
 
@@ -766,10 +768,16 @@ def normalize_dr2_subagent_result(result: Any, *, task: SPSubagentTask | None = 
     if is_memory_recaller:
         normalized_result = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) if payload is not None else raw_result
 
-    if (task is not None and task.subagent_type == "outline" and not protocol_payload
-            and not recovered_outline_evidence and artifact_content is None
-            and isinstance(raw_result, str) and raw_result.lstrip().startswith("{")
-            and any(key in raw_result for key in ('"report_title"', '"requirements"', '"nodes"'))):
+    if (
+        task is not None
+        and task.subagent_type == "outline"
+        and not protocol_payload
+        and not recovered_outline_evidence
+        and artifact_content is None
+        and isinstance(raw_result, str)
+        and raw_result.lstrip().startswith("{")
+        and any(key in raw_result for key in ('"report_title"', '"requirements"', '"nodes"'))
+    ):
         artifact_content = raw_result
         artifact_type = artifact_type or "outline"
 

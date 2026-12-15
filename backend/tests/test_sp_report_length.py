@@ -28,6 +28,7 @@ from deerflow.sp.report.length import (
     build_measure_draft_tool,
     candidate_length,
     estimate_words,
+    length_finding,
     normalize_contract,
     validate_budgets,
 )
@@ -179,6 +180,55 @@ def test_candidate_counts_final_export_sources_and_never_claims_word_measurement
     assert result["reference_words"] > 0 and result["estimated_words"] > estimate_words("中文 English")
     assert result["word_verified"] is False and result["measured_word_count"] is None
     assert result["candidate_sha256"] == candidate["sha256"]
+
+
+@pytest.mark.parametrize(
+    ("estimated", "direction", "expected_nodes", "expected_target"),
+    [
+        (8982, "short", ["n1"], 9300),
+        (18296, "long", ["n1", "n2", "n3", "n4", "n5", "n6"], 10700),
+    ],
+)
+def test_length_revision_scopes_to_smallest_nodes_covering_delta(estimated, direction, expected_nodes, expected_target):
+    finding = length_finding(
+        {
+            "in_estimated_range": False,
+            "estimated_words": estimated,
+            "direction": direction,
+            "min_words": 9000,
+            "target_words": 10000,
+            "max_words": 11000,
+            "reference_words": 1000,
+            "counter_version": COUNTER_VERSION,
+            "nodes": [{"node_id": f"n{i}", "estimated_words": words} for i, words in enumerate([2000, 1400, 1300, 1200, 1100, 1000, 800], 1)],
+        }
+    )
+    assert finding["node_ids"] == expected_nodes
+    assert finding["length_correction"]["target_estimated_words"] == expected_target
+
+
+def test_length_revision_request_preserves_unaffected_drafts():
+    from deerflow.sp.report.acceptance import _revise_arguments
+
+    args = _revise_arguments(
+        {
+            "length_auto_revision": True,
+            "findings": [
+                {
+                    "kind": "other",
+                    "severity": "blocking",
+                    "node_ids": ["n1", "n2"],
+                    "length_correction": {"direction": "short", "estimated_words": 8982, "requested_delta_words": 318, "target_estimated_words": 9300},
+                    "message": "host length finding",
+                }
+            ],
+        },
+        {"review_round": 1},
+        "action-1",
+    )
+    assert "Only revise these selected writable nodes: n1, n2" in args["task"]
+    assert "Keep all other drafts and their dispositions unchanged" in args["task"]
+    assert "do not re-plan or re-write unaffected chapters" in args["task"]
 
 
 def test_host_overrides_ready_review_when_whole_report_is_out_of_range(tmp_path):

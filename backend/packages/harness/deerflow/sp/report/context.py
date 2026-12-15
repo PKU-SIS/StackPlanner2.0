@@ -61,7 +61,11 @@ class SPReportContextMiddleware(AgentMiddleware[ThreadState]):
 
     def _entry_update(self, state, runtime):
         from deerflow.sp.report.entry import explicit_report_entry_action
+        from deerflow.sp.report.turns.adapter import terminal_failure_update
 
+        terminal = terminal_failure_update(state, runtime)
+        if terminal is not None:
+            return terminal
         action = explicit_report_entry_action(state, runtime)
         return {"jump_to": "tools", "messages": [action]} if action is not None else None
 
@@ -106,7 +110,13 @@ class SPReportContextMiddleware(AgentMiddleware[ThreadState]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], ModelResponse],
     ) -> ModelCallResult:
-        return handler(self._augment_request(request))
+        try:
+            return handler(self._augment_request(request))
+        except Exception as exc:
+            from deerflow.sp.report.turns.adapter import finalize_run
+
+            finalize_run(_request_state(request), getattr(request, "runtime", None), error=exc)
+            raise
 
     @override
     async def awrap_model_call(
@@ -114,14 +124,61 @@ class SPReportContextMiddleware(AgentMiddleware[ThreadState]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelCallResult:
-        return await handler(self._augment_request(request))
+        try:
+            return await handler(self._augment_request(request))
+        except (Exception, asyncio.CancelledError) as exc:
+            from deerflow.sp.report.turns.adapter import finalize_run
+
+            finalize_run(_request_state(request), getattr(request, "runtime", None), cancelled=isinstance(exc, asyncio.CancelledError), error=exc)
+            raise
 
     def _augment_request(self, request: ModelRequest) -> ModelRequest:
         messages = getattr(request, "messages", None)
         if not isinstance(messages, list):
             return request
         state = _request_state(request)
+        from deerflow.sp.report.turns.adapter import central_context
+
+        dialogue = central_context(state, getattr(request, "runtime", None))
+        from deerflow.sp.report.turns.adapter import opted_request
+
+        opted = opted_request(state)
+        if opted is not None and dialogue is None:
+            # Never silently run a bound follow-up through the first-report
+            # Scaffold prompt when its accepted snapshot cannot be verified.
+            from deerflow.sp.report.ledger import ReportValidationError
+
+            raise ReportValidationError("explicit report follow-up binding could not be verified; first-report prompt refused")
+        if dialogue is not None:
+            from deerflow.sp.report.prompts import REPORT_CENTRAL_PROMPT
+
+            system = getattr(request, "system_message", None)
+            if system is None:
+                from deerflow.sp.report.ledger import ReportValidationError
+
+                raise ReportValidationError("verified report follow-up has no replaceable system prompt")
+            else:
+                # Override this request only; the shared first-report prompt stays intact.
+                followup_prompt = "<report-followup-mode>\n" + dialogue["skill"] + "\n</report-followup-mode>"
+                content = _replace_report_prompt(system.content, REPORT_CENTRAL_PROMPT, followup_prompt)
+                request = request.override(system_message=system.model_copy(update={"content": content}))
+            if _contains_report_prompt(request.system_message.content, REPORT_CENTRAL_PROMPT) or not _contains_report_prompt(request.system_message.content, "<report-followup-mode>"):
+                from deerflow.sp.report.ledger import ReportValidationError
+
+                raise ReportValidationError("verified report follow-up prompt replacement did not complete")
+            # Request-only projection: UI/checkpoint history remains untouched.
+            humans = [m for m in messages if isinstance(m, HumanMessage) and getattr(m, "name", None) not in {REPORT_CONTEXT_MESSAGE_NAME, "sp_task_memory_context"} and m.additional_kwargs.get("hide_from_ui") is not True]
+            latest = humans[-1] if humans else None
+            start = messages.index(latest) if latest is not None else len(messages)
+            messages = [m for m in messages[start:] if getattr(m, "name", None) != "sp_task_memory_context"]
+            if dialogue.get("execution") and latest is not None:
+                messages = [HumanMessage(content=dialogue["execution"]["resolved_query"], id=latest.id) if m is latest else m for m in messages]
         context = control_context(state)
+        if dialogue is not None and context is not None:
+            # These instructions describe the initial fixed research lifecycle.
+            context = {key: value for key, value in context.items() if key != "instructions"}
+        if dialogue is not None:
+            context = {**(context or {}), "report_dialogue": dialogue}
         if context is None:
             return request
         messages = [message for message in messages if getattr(message, "name", None) != REPORT_CONTEXT_MESSAGE_NAME]
@@ -141,6 +198,29 @@ def _request_state(request: ModelRequest) -> Mapping[str, Any]:
     runtime = getattr(request, "runtime", None)
     runtime_state = getattr(runtime, "state", None)
     return runtime_state if isinstance(runtime_state, Mapping) else {}
+
+
+def _replace_report_prompt(value, old: str, new: str):
+    """Replace prompt text recursively in every system content block."""
+    if isinstance(value, str):
+        return value.replace(old, new)
+    if isinstance(value, list):
+        return [_replace_report_prompt(item, old, new) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_replace_report_prompt(item, old, new) for item in value)
+    if isinstance(value, dict):
+        return {key: _replace_report_prompt(item, old, new) for key, item in value.items()}
+    return value
+
+
+def _contains_report_prompt(value, needle: str) -> bool:
+    if isinstance(value, str):
+        return needle in value
+    if isinstance(value, (list, tuple)):
+        return any(_contains_report_prompt(item, needle) for item in value)
+    if isinstance(value, dict):
+        return any(_contains_report_prompt(item, needle) for item in value.values())
+    return False
 
 
 def _missing_unrequested_nodes(ledger, requests) -> list[str]:

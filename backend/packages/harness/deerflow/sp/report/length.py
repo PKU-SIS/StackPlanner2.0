@@ -135,7 +135,10 @@ def contract_for_band(target_words: int) -> dict[str, Any]:
             "max_words": target_words * 11 // 10,
             "compact_outline": True,
             "writer_task_cards": True,
-            "length_auto_revision": False,
+            # Keep the whole-report acceptance bounds fixed, but let the
+            # existing single native Outline/Writer content-revision pass
+            # correct a short or overlong first draft before asking the user.
+            "length_auto_revision": True,
             "outline_budget_selection": True,
         }
     )
@@ -421,11 +424,39 @@ def candidate_length(ledger: ReportLedger, candidate: Mapping[str, Any] | None =
 def length_finding(measurement: Mapping[str, Any]) -> dict[str, Any] | None:
     if measurement["in_estimated_range"]:
         return None
+    contract = measurement
+    margin = max(100, round(int(contract["target_words"]) * 0.03))
+    if measurement["direction"] == "short":
+        delta = int(measurement["min_words"]) - int(measurement["estimated_words"]) + margin
+        target = int(measurement["min_words"]) + margin
+    else:
+        delta = int(measurement["estimated_words"]) - int(measurement["max_words"]) + margin
+        target = int(measurement["max_words"]) - margin
+    ranked = sorted(measurement["nodes"], key=lambda n: n["estimated_words"], reverse=True)
+    selected = []
+    covered = 0
+    for node in ranked:
+        selected.append(node)
+        covered += int(node["estimated_words"])
+        if covered >= delta:
+            break
     return {
         "kind": "other",
         "severity": "blocking",
-        "node_ids": [n["node_id"] for n in sorted(measurement["nodes"], key=lambda n: n["estimated_words"], reverse=True)],
+        # Route the bounded correction to the smallest set of substantial
+        # chapters that can plausibly absorb the measured delta. Rewriting all
+        # chapters made a near-minimum report shorter in the DRB11 replay.
+        "node_ids": [n["node_id"] for n in selected],
         "draft_ids": [],
+        "length_correction": {
+            "direction": measurement["direction"],
+            "estimated_words": int(measurement["estimated_words"]),
+            "requested_delta_words": delta,
+            "target_estimated_words": target,
+            "reference_words": int(measurement["reference_words"]),
+            "selected_node_estimates": selected,
+            "counter_version": measurement["counter_version"],
+        },
         "message": (
             f"Explicit report length constraint: whole-document estimated Word count {measurement['estimated_words']} "
             f"is {measurement['direction']} (required {measurement['min_words']}–{measurement['max_words']}, target {measurement['target_words']}). "

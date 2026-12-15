@@ -1035,3 +1035,5 @@ Chat history supports recovered subtask attempts without triggering a React rend
 Report chats show a chapter-writing pipeline after the first Writer is dispatched, with pending, active and completed chapters, including Writers dispatched directly by the host. The view uses the report ledger for reload recovery and existing task events for live details.
 
 During report Outline consolidation, an empty requirements/nodes submission gets one bounded corrective submission in the same delegation. The original rejected placeholder does not consume this opportunity; that corrective turn requires the single submission tool. A failed correction returns to existing error handling without resetting budgets, cancellation or validation.
+
+Accepted report deliveries support explicitly bound follow-up conversations, independent version snapshots and per-turn red/green changes. Central selects the follow-up routing skill for a verified bound delivery; initial reports retain the stable generation prompt and model profiles. See [stable multi-turn implementation and verification](docs/research-report/STABLE_MULTITURN_IMPLEMENTATION_20261210.md).

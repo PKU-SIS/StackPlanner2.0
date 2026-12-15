@@ -35,7 +35,7 @@ def test_selected_prompts_preserve_archived_guidance_except_wrong_20k_label(band
 def test_band_reaches_native_outline_writer_and_budget_gate(tmp_path, band, expected):
     contract = length.contract_for_band(band)
     assert (contract["min_words"], contract["target_words"], contract["max_words"]) == (band * 9 // 10, band, band * 11 // 10)
-    assert contract["length_auto_revision"] is False
+    assert contract["length_auto_revision"] is True
     ctx = _enabled_context(tmp_path)
     ledger = ReportLedger.load_for_context(hooks.report_context(ctx.state))
     ledger.payload["length_contract"] = contract

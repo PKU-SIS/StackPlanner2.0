@@ -164,7 +164,9 @@ def _expected_action_id(action_id: str) -> str:
 def _base_action_id(acceptance: Mapping[str, Any], kind: str) -> str:
     cycle = int(acceptance.get("cycle_id") or 0)
     round_number = int(acceptance.get("review_round") or 0)
-    return f"sp-fixed-c{cycle}-{kind}-r{round_number}"
+    namespace = acceptance.get("turn_namespace")
+    prefix = f"{namespace}-" if namespace else ""
+    return f"sp-fixed-{prefix}c{cycle}-{kind}-r{round_number}"
 
 
 def _review_arguments(acceptance: Mapping[str, Any], action_id: str) -> dict[str, Any]:
@@ -200,6 +202,21 @@ def _revise_arguments(review: Mapping[str, Any], acceptance: Mapping[str, Any], 
         blocking = [dict(item) for item in findings if isinstance(item, Mapping)]
     round_number = int(acceptance.get("review_round") or 0)
     cycle = int(acceptance.get("cycle_id") or 0)
+    if len(blocking) == 1 and isinstance(blocking[0].get("length_correction"), Mapping):
+        correction = blocking[0]["length_correction"]
+        direction = correction["direction"]
+        node_ids = blocking[0].get("node_ids") or []
+        verb = "expand" if direction == "short" else "compress"
+        guidance = (
+            f"The current version estimates {correction['estimated_words']} words; move toward about {correction['target_estimated_words']} "
+            f"(a {direction} report; requested change approximately {correction['requested_delta_words']} estimated words). "
+            f"Only revise these selected writable nodes: {', '.join(node_ids)}. In those nodes, {verb} substantive content "
+            "while preserving every explicit requirement and supported claim. Keep all other drafts and their dispositions unchanged; "
+            "do not re-plan or re-write unaffected chapters. For a long report, remove repeated or optional detail and citations that "
+            "are no longer used, while retaining evidence needed for required claims. For a short report, add the missing analysis in "
+            "the selected nodes without filler. Keep the final estimate inside the unchanged host acceptance range."
+        )
+        blocking[0]["message"] = guidance
     return {
         "target_agent": "outline",
         "task": (
@@ -292,6 +309,8 @@ def _start_new_cycle(ledger: ReportLedger, acceptance: dict[str, Any]) -> None:
     old_cycle = int(acceptance.get("cycle_id") or 0)
     reset = dict(_ACCEPTANCE_DEFAULTS)
     reset["cycle_id"] = old_cycle + 1
+    if acceptance.get("turn_namespace"):
+        reset["turn_namespace"] = acceptance["turn_namespace"]
     ledger.payload["acceptance"] = reset
     _save(ledger)
 

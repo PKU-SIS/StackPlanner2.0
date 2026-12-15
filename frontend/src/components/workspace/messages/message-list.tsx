@@ -66,10 +66,15 @@ import {
   parseSubtaskResult,
 } from "@/core/tasks/subtask-result";
 import type { AgentThreadState } from "@/core/threads";
+import {
+  reportVersionForMessage,
+  type ReportDialogueView,
+} from "@/core/threads/report-dialogue";
 import { cn } from "@/lib/utils";
 
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
 import { CopyButton } from "../copy-button";
+import { ReportVersionDiff } from "../report-dialogue";
 import { ReportWriterPipeline } from "../report-writer-pipeline";
 import { useMaybeSidecar } from "../sidecar/context";
 import { Tooltip } from "../tooltip";
@@ -245,6 +250,7 @@ export function MessageList({
   testId,
   threadId,
   thread,
+  reportDialogue,
   paddingBottom = MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
   tokenUsageInlineMode = "off",
   hasMoreHistory,
@@ -264,6 +270,7 @@ export function MessageList({
   testId?: string;
   threadId: string;
   thread: BaseStream<AgentThreadState>;
+  reportDialogue?: ReportDialogueView | null;
   paddingBottom?: number;
   tokenUsageInlineMode?: TokenUsageInlineMode;
   hasMoreHistory?: boolean;
@@ -288,7 +295,7 @@ export function MessageList({
   initialScroll?: ConversationProps["initial"];
   resizeScroll?: ConversationProps["resize"];
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const sidecar = useMaybeSidecar();
   const [selectionToolbar, setSelectionToolbar] =
     useState<SelectionToolbarState | null>(null);
@@ -324,6 +331,45 @@ export function MessageList({
     [messages],
   );
   const groupedMessages = getMessageGroups(messages);
+  const lastAssistantByHuman = new Map<string, number>();
+  let currentHumanId: string | undefined;
+  groupedMessages.forEach((group, index) => {
+    if (group.type === "human") currentHumanId = group.messages.at(-1)?.id;
+    if (group.type === "assistant" && currentHumanId)
+      lastAssistantByHuman.set(currentHumanId, index);
+  });
+  const latestHumanFromEnd = [...messages]
+    .reverse()
+    .findIndex((message) => message.type === "human");
+  const latestHumanIndex =
+    latestHumanFromEnd < 0 ? -1 : messages.length - latestHumanFromEnd - 1;
+  const latestHuman = messages[latestHumanIndex];
+  const boundRevision = latestHuman?.additional_kwargs?.report_dialogue as
+    | { enabled?: boolean }
+    | undefined;
+  const revisionRunId =
+    latestHumanIndex < 0
+      ? null
+      : boundRevision?.enabled
+        ? (messages
+            .slice(latestHumanIndex)
+            .map(
+              (message) =>
+                (message as { run_id?: string }).run_id ??
+                (message.additional_kwargs?.run_id as string | undefined),
+            )
+            .find(Boolean) ?? null)
+        : undefined;
+  const presentedReportPaths = new Set(
+    messages.flatMap((message) =>
+      extractPresentFilesFromMessage(message).filter((path) =>
+        /^\/mnt\/user-data\/outputs\/report\/r[0-9]+\/final\/[^/]+\.md$/.test(
+          path,
+        ),
+      ),
+    ),
+  );
+
   const [regeneratingMessageId, setRegeneratingMessageId] = useState<
     string | null
   >(null);
@@ -760,6 +806,36 @@ export function MessageList({
             const turnUsageMessages = turnUsageMessagesByGroupIndex[groupIndex];
             const groupIsLoading =
               thread.isLoading && groupIndex === lastGroupIndex;
+            const priorHuman = groupedMessages
+              .slice(0, groupIndex + 1)
+              .reverse()
+              .find((candidate) => candidate.type === "human")
+              ?.messages.at(-1);
+            const foldReportSteps = Boolean(
+              (
+                priorHuman?.additional_kwargs?.report_dialogue as
+                  | { enabled?: boolean }
+                  | undefined
+              )?.enabled,
+            );
+            const reportVersion =
+              group.type === "assistant" &&
+              priorHuman?.id &&
+              lastAssistantByHuman.get(priorHuman.id) === groupIndex
+                ? reportVersionForMessage(reportDialogue, priorHuman?.id)
+                : undefined;
+            const reportNumber = reportVersion
+              ? (reportDialogue?.versions.findIndex(
+                  (version) => version.version_id === reportVersion.version_id,
+                ) ?? -1) + 1
+              : 0;
+            const baseNumber = reportVersion?.base_version_id
+              ? (reportDialogue?.versions.findIndex(
+                  (version) =>
+                    version.version_id === reportVersion.base_version_id,
+                ) ?? -1) + 1
+              : 0;
+            const StepsContainer = foldReportSteps ? "details" : "div";
             const groupKey =
               group.id ?? `${group.type}-${groupIndex.toString()}`;
 
@@ -836,6 +912,23 @@ export function MessageList({
                       ),
                       group.id === latestAssistantGroupId,
                     )}
+                  {reportVersion && (
+                    <div
+                      className="bg-muted/30 mt-3 rounded-lg border px-3 py-2 text-xs"
+                      data-testid={`report-diff-${reportVersion.version_id}`}
+                    >
+                      <span className="text-muted-foreground mr-3">
+                        {locale === "zh-CN"
+                          ? `报告第 ${reportNumber} 版（相对第 ${baseNumber} 版）`
+                          : `Report ${reportNumber} (compared with ${baseNumber})`}
+                      </span>
+                      <ReportVersionDiff
+                        threadId={threadId}
+                        versionId={reportVersion.version_id}
+                        zh={locale === "zh-CN"}
+                      />
+                    </div>
+                  )}
                 </div>
               );
             } else if (group.type === "assistant:clarification") {
@@ -977,12 +1070,36 @@ export function MessageList({
               const subagentDebugMessageIds: string[] = [];
               const renderedTaskIds = new Set<string>();
               if (tasks.size > 0) {
+                const reportRoles = foldReportSteps
+                  ? Array.from(
+                      new Set(
+                        Array.from(tasks.values()).map((task) => {
+                          const role = String(task.subagent_type || "");
+                          return role === "reporter"
+                            ? "Writer"
+                            : role === "outline"
+                              ? "Outline"
+                              : role === "researcher"
+                                ? "Researcher"
+                                : role === "git_agent"
+                                  ? "GitAgent"
+                                  : role;
+                        }),
+                      ),
+                    ).filter(Boolean)
+                  : [];
                 results.push(
                   <div
                     key="subtask-count"
                     className="text-muted-foreground pt-2 text-sm font-normal"
                   >
                     {t.subtasks.executing(tasks.size)}
+                    {reportRoles.length > 0 && (
+                      <span data-testid="report-role-summary">
+                        {" · "}
+                        {reportRoles.join(" → ")}
+                      </span>
+                    )}
                   </div>,
                 );
               }
@@ -1023,6 +1140,8 @@ export function MessageList({
                       key={"task-group-" + taskId}
                       taskId={taskId}
                       threadId={threadId}
+                      presentedReportPaths={presentedReportPaths}
+                      compactDescription={foldReportSteps}
                       runId={(message as { run_id?: string }).run_id}
                       isLoading={groupIsLoading}
                     />,
@@ -1045,18 +1164,27 @@ export function MessageList({
             }
             return (
               <div key={`group-${groupKey}`} className="w-full">
-                <MessageGroup
-                  messages={group.messages}
-                  isLoading={thread.isLoading}
-                  tokenDebugSteps={tokenDebugSteps.filter((step) =>
-                    group.messages.some(
-                      (message) => message.id === step.messageId,
-                    ),
+                <StepsContainer
+                  open={foldReportSteps && groupIsLoading ? true : undefined}
+                >
+                  {foldReportSteps && (
+                    <summary className="text-muted-foreground cursor-pointer text-xs">
+                      {locale === "zh-CN" ? "执行步骤" : "Execution steps"}
+                    </summary>
                   )}
-                  showTokenDebugSummaries={
-                    tokenUsageInlineMode === "step_debug"
-                  }
-                />
+                  <MessageGroup
+                    messages={group.messages}
+                    isLoading={thread.isLoading}
+                    tokenDebugSteps={tokenDebugSteps.filter((step) =>
+                      group.messages.some(
+                        (message) => message.id === step.messageId,
+                      ),
+                    )}
+                    showTokenDebugSummaries={
+                      tokenUsageInlineMode === "step_debug"
+                    }
+                  />
+                </StepsContainer>
                 {renderTokenUsage({
                   messages: group.messages,
                   turnUsageMessages,
@@ -1070,6 +1198,7 @@ export function MessageList({
               threadId={threadId}
               isLoading={thread.isLoading}
               anchoredTaskIds={anchoredTaskIds}
+              revisionRunId={revisionRunId}
             />
           )}
           {thread.isLoading && !hasActiveAssistantText && (

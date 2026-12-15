@@ -139,6 +139,8 @@ def sync_user_inputs(state: Mapping[str, Any] | None) -> None:
     paths = _paths_for_context(context)
     with report_store.report_lock(paths):
         ledger = ReportLedger.load(paths)
+        if ledger.payload.get("dialogue_turn"):
+            return  # Complete derived input is bound by the turn adapter.
         changed = False
         for message in _visible_human_messages(state):
             text = message_to_text(message).strip()
@@ -232,6 +234,10 @@ def _copy_rejected_outline_to_delivery(
 
 
 def start_report(context: HandlerContext, action: SPAction) -> dict[str, Any]:
+    from deerflow.sp.report.turns.adapter import session
+
+    if session(context.state, thread_id=context.thread_id) is not None:
+        raise ReportValidationError("bound follow-up must return through GitAgent before report execution")
     existing = report_context(context.state)
     if existing.status == "error":
         raise ReportValidationError(f"report ledger unavailable: {existing.error}")
@@ -302,6 +308,15 @@ def resume_report(context: HandlerContext, action: SPAction) -> dict[str, Any]:
     if context_info.status == "abandoned":
         raise ReportValidationError("cannot resume an abandoned report; start a new report instead")
     paths = _paths_for_context(context_info)
+    from deerflow.sp.report.turns.adapter import current_turn, guard_sealed_report
+
+    guard_sealed_report(context, context_info)
+    if context_info.status == "delivered":
+        dialogue = current_turn(context.state, thread_id=context.thread_id)
+        if dialogue is not None:
+            turn = dialogue[3]
+            if turn is None or turn["status"] != "prepared" or turn.get("report_id") != context_info.report_id:
+                raise ReportValidationError("bound follow-up requires GitAgent to fork before native resume")
     with report_store.report_lock(paths):
         ledger = ReportLedger.load(paths)
         ledger.register_run(context.run_id)
@@ -354,6 +369,9 @@ def close_report(context: HandlerContext, action: SPAction, *, reason: str) -> d
     context_info = report_context(context.state)
     if not context_info.is_enabled:
         raise ReportValidationError("no report exists to close")
+    from deerflow.sp.report.turns.adapter import guard_sealed_report
+
+    guard_sealed_report(context, context_info)
     paths = _paths_for_context(context_info)
     with report_store.report_lock(paths):
         ledger = ReportLedger.load(paths)
@@ -378,7 +396,13 @@ def close_report(context: HandlerContext, action: SPAction, *, reason: str) -> d
         }
         ledger.payload["outline_review_due"] = False
         ledger.save()
-        return {"report_id": context_info.report_id, "status": "abandoned", "closed": True, "reason": clean_reason}
+        result = {"report_id": context_info.report_id, "status": "abandoned", "closed": True, "reason": clean_reason}
+    binding = ledger.payload.get("dialogue_turn")
+    if isinstance(binding, dict):
+        from deerflow.sp.report.turns.store import ReportTurnStore
+
+        ReportTurnStore(paths.outputs_path, **binding["owner"]).end(binding["turn_id"], status="cancelled", diagnostic={"phase": "native_close", "run_id": context.run_id})
+    return result
 
 
 def prepare_delegation(
@@ -388,7 +412,28 @@ def prepare_delegation(
     context_refs: dict[str, Any],
 ) -> None:
     """Bind report identity and input packets before the executor runs."""
+    from deerflow.sp.report.turns.local_edit import bind as bind_local_edit
+    from deerflow.sp.report.turns.tools import bind_profile
+
+    if bind_local_edit(action, context, task_metadata, context_refs):
+        return
+    if bind_profile(action, context, task_metadata, context_refs):
+        return
+    from deerflow.sp.report.turns.adapter import bind_outline_revision
+
+    bind_outline_revision(action, context, task_metadata, context_refs)
     role = str(action.target_agent or "")
+    from deerflow.sp.report.turns.adapter import current_turn
+
+    dialogue = current_turn(context.state, thread_id=context.thread_id)
+    if dialogue is not None:
+        if role not in REPORT_DELEGATE_ROLES:
+            raise ReportValidationError("bound report follow-ups require GitAgent and native report roles")
+        if dialogue[3] is None or dialogue[3]["status"] != "executing":
+            raise ReportValidationError("bound follow-up requires an executing GitAgent handoff before report delegation")
+        working = report_context(context.state)
+        if not working.is_active or working.report_id != dialogue[3].get("report_id"):
+            raise ReportValidationError("bound report working copy is not the active native report")
     if role not in REPORT_DELEGATE_ROLES:
         return
     report = report_context(context.state)
@@ -566,6 +611,24 @@ def prepare_delegation(
                     "before appending. Do not return the tree inline and do not omit any awaiting_outline "
                     "gap from gap_outcomes. Return artifact_content=null and this path in artifact_metadata."
                 )
+            if report_task == "revise" and ledger.payload.get("dialogue_turn") and not structured:
+                current_tree = report_packets.load_current_tree(ledger) or {}
+                current_draft_nodes = sorted(str(draft["node_id"]) for draft in ledger.payload.get("drafts", []) if draft.get("is_current"))
+                present_nodes = sorted(str(node.get("node_id")) for node in current_tree.get("nodes", []) if node.get("node_id"))
+                saved_materials = sorted(str(material.get("material_id")) for material in ledger.payload.get("materials", []) if material.get("material_id"))
+                instruction += (
+                    f" Current canonical draft node IDs={json.dumps(current_draft_nodes)}. "
+                    "Select each exactly once using keep_nodes/rewrite_nodes/drop_nodes; container nodes and new nodes are excluded. "
+                    "Use tree.draft_dispositions=[] with these arguments. "
+                    f" Current unapplied input IDs={json.dumps(ledger.unapplied_input_ids())}; "
+                    "only user_decisions are limited to these unapplied IDs. "
+                    f"Known requirement input IDs={json.dumps([row['input_id'] for row in ledger.inputs()])}; "
+                    "bind requirements to a known input ID, mapping any historical input absent from this ledger to the current derived requirement. "
+                    f"Current tree node IDs={json.dumps(present_nodes)}; removed_node_ids may contain "
+                    "only IDs from this list newly removed by this turn, never old deletions. "
+                    f"Already saved material IDs={json.dumps(saved_materials)}; do not claim an unknown "
+                    "material has already been checked. Register new research gaps without inventing IDs."
+                )
             rejected = ledger.payload.get("rejected_outline")
             if report_task in {"plan", "revise"} and isinstance(rejected, Mapping):
                 copied = _copy_rejected_outline_to_delivery(ledger, action, delivery_path)
@@ -583,9 +646,7 @@ def prepare_delegation(
                     )
                 else:
                     instruction += (
-                        " Read the current delivery tail first; if it ends before the tree is closed, "
-                        "append only the missing suffix; if it has a mid-file error, correct that part normally. "
-                        "Do not overwrite newer delivery progress."
+                        " Read the current delivery tail first; if it ends before the tree is closed, append only the missing suffix; if it has a mid-file error, correct that part normally. Do not overwrite newer delivery progress."
                     )
                 instruction += (
                     " Use report_packet.tree as the complete accepted baseline when present; the rejected "
@@ -632,6 +693,14 @@ def configure_report_subagent(
 ) -> tuple[Any, list[Any], str | None]:
     """Assemble one report role's prompt, Skill, and tool set."""
     role = str(task.metadata.get("report_role") or "")
+    if task.metadata.get("report_writer_first"):
+        from deerflow.sp.report.turns.local_edit import configure
+
+        return configure(task, state, subagent_config)
+    if role == "git_agent":
+        from deerflow.sp.report.turns.tools import configure
+
+        return configure(task, state, subagent_config)
     if role not in REPORT_DELEGATE_ROLES:
         return subagent_config, available_tools, None
     report = active_report_required(state)
@@ -644,6 +713,13 @@ def configure_report_subagent(
     length_contract = (role_ledger.payload.get("length_contract") or {}) if role_ledger is not None else {}
     length_enabled = role in {"outline", "writer"} and bool(length_contract)
     compact_outline = bool(length_contract.get("compact_outline")) or (role == "researcher" and task.context_refs.get("report_packet", {}).get("compact_outline") is True)
+    if role in {"outline", "writer"} and role_ledger is not None and role_ledger.payload.get("dialogue_turn"):
+        from deerflow.sp.report.turns.adapter import scoped_write_tool
+
+        destination = (
+            Path(str(task.metadata.get("outline_delivery_path") or _outline_delivery_path(paths, task.action_id))) if role == "outline" else paths.draft_file(str(task.metadata["report_node_id"]), str(task.metadata["report_draft_id"]))
+        )
+        available_tools = [scoped_write_tool(tool, paths, destination) if getattr(tool, "name", None) == "write_file" else tool for tool in available_tools]
     tools_by_name = {str(getattr(tool, "name", "")): tool for tool in available_tools}
     if role in {"outline", "researcher"} and not task.metadata.get("report_summary_repair") and not task.metadata.get("report_supplement_repair"):
         from deerflow.sp.report.read_material import build_read_material_tool
@@ -657,10 +733,7 @@ def configure_report_subagent(
         # is accepted, the ledger's fixed research prerequisite still applies,
         # just as it does in native submit/acceptance validation.
         require_registration = bool(
-            report_task in {"plan", "revise"}
-            and not role_ledger.payload.get("tree")
-            and (task.metadata.get("report_supplementary_registration_required")
-                 or role_ledger.payload.get("supplementary_registration_required"))
+            report_task in {"plan", "revise"} and not role_ledger.payload.get("tree") and (task.metadata.get("report_supplementary_registration_required") or role_ledger.payload.get("supplementary_registration_required"))
         )
         structured = bool(task.metadata.get("report_outline_structured"))
         qwen_outline = bool(length_contract.get("outline_body_budget_range"))
@@ -733,6 +806,20 @@ def configure_report_subagent(
                     "Do not request compression or rewrites solely for length; the host measures the range and stops a length-only failure. "
                     "Required-content blockers still follow the native content-revision path.",
                 )
+        if ReportLedger.load(paths).payload.get("dialogue_turn") and report_task == "revise":
+            from deerflow.sp.report.turns.adapter import skill
+
+            prompt = _join_prompt(prompt, skill("report-revision-plan"))
+        if ReportLedger.load(paths).payload.get("dialogue_turn") and report_task == "integrate_review":
+            prompt = _join_prompt(
+                prompt,
+                "Return the native completion envelope, not bare review JSON: "
+                '{"summary":"...","artifact_type":"integration_review",'
+                '"artifact_metadata":{"report_task":"integrate_review"},'
+                '"artifact_content":{"inputs_digest":"<packet digest>",'
+                '"reviewed_candidate_sha256":"<packet candidate hash>","review":{...}}}. '
+                "Keep the normal review fields and checks; the envelope is required for host acceptance.",
+            )
         disallowed_tools = list(subagent_config.disallowed_tools or [])
         if report_task == "integrate_review":
             disallowed_tools = list(dict.fromkeys([*disallowed_tools, "write_file"]))
@@ -750,9 +837,7 @@ def configure_report_subagent(
             skill_prompt_sections=outline_skill_sections(outline_packet, report_task, length_contract) if qwen_outline else None,
             report_outline_evidence_packet=(
                 dict(outline_packet, **({"supplementary_registration_required": True} if require_registration else {}))
-                if report_task in {"plan", "revise"} and qwen_submit_only
-                and outline_packet.get("materials") and not outline_packet.get("drafts")
-                and not outline_packet.get("rejected_outline")
+                if report_task in {"plan", "revise"} and qwen_submit_only and outline_packet.get("materials") and not outline_packet.get("drafts") and not outline_packet.get("rejected_outline")
                 else None
             ),
             max_turns=max(REPORT_SUBAGENT_MAX_TURNS, subagent_config.max_turns),
@@ -768,12 +853,7 @@ def configure_report_subagent(
                 repair_invalid_tool_calls=True,
                 bound_outline_source_correction=structured,
                 require_outline_submission=qwen_outline and (structured or compact_outline),
-                require_outline_research_registration=(
-                    require_registration and compact_outline and not any(
-                        gap.get("status") == "open" and gap.get("gap_id")
-                        for gap in outline_packet.get("gaps", []) if isinstance(gap, Mapping)
-                    )
-                ),
+                require_outline_research_registration=(require_registration and compact_outline and not any(gap.get("status") == "open" and gap.get("gap_id") for gap in outline_packet.get("gaps", []) if isinstance(gap, Mapping))),
             )
             if length_enabled:
                 config = replace(config, finalize_keep_tools=[*config.finalize_keep_tools, "report_patch_outline_budget"])
@@ -843,6 +923,22 @@ def configure_report_subagent(
                 "The maximum is the chapter's content limit, not a point where generation should be cut off. "
                 "When paragraph_plan exists, write one paragraph per item, fit its purpose and budget, "
                 "omit scope_exclusions and keep the conclusion complete. Do not output the plan or a claimed word count.",
+            )
+        dialogue_turn = ReportLedger.load(paths).payload.get("dialogue_turn")
+        if dialogue_turn:
+            from deerflow.sp.report.turns.adapter import skill
+
+            writer_prompt = _join_prompt(writer_prompt, skill("report-node-revision"))
+            node_spec = task.context_refs.get("report_packet", {}).get("basis", {}).get("node_spec", {})
+            writer_prompt = _join_prompt(
+                writer_prompt,
+                "<current-followup-writing-scope>\n"
+                + json.dumps({"current_edit": dialogue_turn.get("resolved_query"), "assigned_node_id": task.metadata.get("report_node_id"), "current_node_constraints": node_spec.get("constraints", {})}, ensure_ascii=False)
+                + "\n</current-followup-writing-scope>\n"
+                "The old report's total length is not this node's length. Follow the current edit and "
+                "this node's approx_chars share. For a short allocated subsection, use one compact paragraph "
+                "with the essential supported mechanism and labeled advice; optional detailed arguments "
+                "must fit that same share. Do not write a 600-character section for a 180-character share.",
             )
         config = replace(
             subagent_config,
@@ -946,7 +1042,18 @@ def handle_success(
     delegate_entry: StackMemoryEntry,
     executor: Any = None,
 ) -> HandlerResult | None:
+    from deerflow.sp.report.turns.adapter import record_result
+
+    record_result(context, task, result)
     role = str(task.metadata.get("report_role") or "")
+    if task.metadata.get("report_writer_first"):
+        from deerflow.sp.report.turns.local_edit import accept
+
+        return accept(action, context, result, task, artifact_adapter=artifact_adapter, delegate_entry=delegate_entry)
+    if role == "git_agent":
+        from deerflow.sp.report.turns.tools import accept
+
+        return accept(action, context, result)
     if role == "outline":
         if str(task.metadata.get("report_task") or "").strip().lower() == "integrate_review":
             return _accept_integrate_review(action, context, result, task, artifact_adapter=artifact_adapter, delegate_entry=delegate_entry)
@@ -979,7 +1086,20 @@ def handle_failure(
     result: SPSubagentResult,
     task: SPSubagentTask,
 ) -> None:
+    from deerflow.sp.report.turns.adapter import record_result
+
+    record_result(context, task, result)
     report_role = str(task.metadata.get("report_role") or "")
+    if task.metadata.get("report_writer_first"):
+        from deerflow.sp.report.turns.local_edit import fail
+
+        fail(context, {"error": str(result.error), "stop_reason": result.stop_reason}, cancelled=result.status.value == "cancelled", action_id=action.action_id)
+        return
+    if report_role == "git_agent":
+        from deerflow.sp.report.turns.tools import fail_profile
+
+        fail_profile(context, result)
+        return
     report_task = str(task.metadata.get("report_task") or "").strip().lower()
     report_origin = str(task.metadata.get("report_acceptance_origin") or action.metadata.get("report_acceptance_origin") or "")
     if result.status.value == "cancelled" and report_role == "outline" and report_task in {"integrate_review", "revise"} and report_origin == "harness":
@@ -1211,14 +1331,15 @@ def _finalize_integration_review(
         state=context.state,
         thread_id=context.thread_id,
         run_id=context.run_id,
-        created_by="outline",
+        created_by="writer" if review.get("review_origin") == "programmatic_local_edit" else "outline",
         stage=action.stage,
         source_entry_id=delegate_entry.id,
-        summary=f"Reviewed final report v{version}",
+        summary=f"Program-checked local edit v{version}" if review.get("review_origin") == "programmatic_local_edit" else f"Reviewed final report v{version}",
         metadata={
             "report_id": ledger.paths.report_id,
             "candidate_id": candidate.get("candidate_id"),
             "review_id": review.get("review_id"),
+            **({"review_origin": "programmatic_local_edit", "semantic_review_performed": False} if review.get("review_origin") == "programmatic_local_edit" else {}),
             "inputs_digest": review.get("inputs_digest"),
             "tree_version": candidate.get("tree_version"),
             "citation_numbering": citation_numbering,
@@ -2689,6 +2810,10 @@ def report_finish_target(context: HandlerContext) -> dict[str, Any] | None:
     except Exception as exc:  # noqa: BLE001 - finish will surface the state error separately
         return {"status": "error", "error": str(exc), "refs": []}
     status = str(ledger.payload.get("status") or context_info.status)
+    if status == "delivered" and ledger.payload.get("dialogue_turn"):
+        from deerflow.sp.report.turns.adapter import publish_delivered
+
+        publish_delivered(context, ledger)
     final = ledger.payload.get("final_report") if isinstance(ledger.payload.get("final_report"), Mapping) else None
     if status == "active" and final is not None:
         refs = {str(value) for value in (final.get("artifact_id"), final.get("virtual_path"), final.get("path")) if value}
@@ -2779,7 +2904,10 @@ def deliver_report(context: HandlerContext, action: SPAction) -> dict[str, Any] 
         acceptance["pending_action_id"] = None
         acceptance["retry_kind"] = None
         ledger.save()
-        return delivered
+    from deerflow.sp.report.turns.adapter import publish_delivered
+
+    publish_delivered(context, ledger)
+    return delivered
 
 
 def control_context(state: Mapping[str, Any] | None) -> dict[str, Any] | None:

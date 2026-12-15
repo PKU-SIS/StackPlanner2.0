@@ -8,7 +8,7 @@
 |20000|18000–22000|8000–11500|9500|
 |30000|27000–33000|13000–16500|15000|
 
-正文预算由 Outline 在推荐区间中选择并分配到章节，与最终全文目标不同。档位入口同时开启 compact_outline、writer_task_cards、outline_budget_selection，关闭 length_auto_revision。原有手动 `--word-length` 入口保留；为避免歧义，不能与 `--length-band` 或其自动设置的手动篇幅开关混用。
+正文预算由 Outline 在推荐区间中选择并分配到章节，与最终全文目标不同。档位入口同时开启 compact_outline、writer_task_cards、outline_budget_selection，并启用一次有界的原生长度内容返修：首稿仅因长度不合格时，Outline/Writer 可按宿主测得差额修订受影响章节，再进行一次验收；仍不合格则保留候选并询问用户。全文 90%–110% 验收范围不放宽，不做截断或无限重试。原有手动 `--word-length` 入口保留；为避免歧义，不能与 `--length-band` 或其自动设置的手动篇幅开关混用。
 
 下面命令只准备一次独立实验，不调用模型；输出和临时目录请使用自己的数据盘路径，输出目录必须尚不存在：
 
@@ -28,7 +28,7 @@ PYTHONPATH=backend:backend/packages/harness python backend/scripts/evaluate_repo
 
 一万档使用原简洁大纲和 Writer 提示。两万档保留原简洁大纲及展开已选论点的 Writer 提示，并将其中误写的“30000-word variant”纠正为当前目标 20000。三万档保留原先的实质章节论点展开提示（4–6 为建议，必要范围/证据优先）及 Writer 提示；这些文本只在三万合同中生效。预算范围和原生全文门槛保持原档位值。
 
-`skills/public/report-word-budget/SKILL.md` 按全文合同区分短档/三万档，避免技能说明与角色提示冲突。前期研究、初次大纲、固定补研、最终大纲、章节写作、原生审查与验收的顺序保持不变，不增加模型调用或成稿长度处理。
+`skills/public/report-word-budget/SKILL.md` 按全文合同区分短档/三万档，避免技能说明与角色提示冲突。前期研究、初次大纲、固定补研、最终大纲、章节写作、原生审查与验收的首稿顺序保持不变。只有原生长度验收失败时，才进入既有的一次内容返修路径；不增加长度预测模型、事后截断或无限重试。
 
 `deliveries/deepseek-threebands/` 保留原三个精确快照和十四篇历史结果，作为审计证据。其历史字数/RACE/token 不是本次统一代码的新实跑成绩；该归档对应的统一入口初版只做离线回归；后续主线整合验收另见下节，不能据此保证字数每次都命中区间。
 

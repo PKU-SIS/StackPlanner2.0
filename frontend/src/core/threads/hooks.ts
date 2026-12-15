@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { v4 as uuidv4 } from "uuid";
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { PRODUCT_ASSISTANT_ID } from "@/core/branding";
@@ -29,6 +30,7 @@ import type { UploadedFileInfo } from "../uploads";
 import { promptInputFilePartToFile, uploadFiles } from "../uploads";
 
 import { branchThreadFromTurn, fetchThreadTokenUsage } from "./api";
+import type { ReportDialogueView } from "./report-dialogue";
 import {
   buildThreadsSearchQueryOptions,
   DEFAULT_THREAD_SEARCH_PARAMS,
@@ -108,9 +110,18 @@ export function buildThreadSubmitMessages({
   additionalInputMessages?: Message[];
   filesForSubmit?: FileInMessage[];
 }): Message[] {
+  const binding = additionalKwargs?.report_dialogue;
+  const boundReport =
+    binding !== null &&
+    typeof binding === "object" &&
+    "enabled" in binding &&
+    binding.enabled === true &&
+    "report_id" in binding &&
+    typeof binding.report_id === "string";
   return [
     ...additionalInputMessages,
     {
+      ...(boundReport ? { id: uuidv4() } : {}),
       type: "human",
       content: [
         {
@@ -2101,6 +2112,28 @@ export function useThreadMetadata(
     enabled: enabled && Boolean(threadId),
     retry: false,
     refetchOnWindowFocus: false,
+  });
+}
+
+export function useReportDialogue(
+  threadId: string,
+  enabled: boolean,
+  running: boolean,
+  lastMessageId?: string,
+) {
+  return useQuery<ReportDialogueView | null>({
+    queryKey: ["thread", "report-dialogue", threadId, running, lastMessageId],
+    queryFn: async () => {
+      const response = await fetch(
+        `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/report-dialogue`,
+        { credentials: "include" },
+      );
+      if (!response.ok) return null;
+      return (await response.json()) as ReportDialogueView;
+    },
+    enabled,
+    retry: false,
+    refetchInterval: running ? 2000 : false,
   });
 }
 
