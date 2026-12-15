@@ -22,6 +22,7 @@ export interface Translations {
     download: string;
     thinking: string;
     artifacts: string;
+    reportSupportingFiles: (count: number) => string;
     public: string;
     custom: string;
     notAvailableInDemoMode: string;

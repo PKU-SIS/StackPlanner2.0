@@ -72,7 +72,7 @@ import {
 } from "@/core/threads/report-dialogue";
 import { cn } from "@/lib/utils";
 
-import { ArtifactFileList } from "../artifacts/artifact-file-list";
+import { PresentedArtifactFileList } from "../artifacts/artifact-file-list";
 import { CopyButton } from "../copy-button";
 import { ReportVersionDiff } from "../report-dialogue";
 import { ReportWriterPipeline } from "../report-writer-pipeline";
@@ -1012,7 +1012,10 @@ export function MessageList({
                       className="mb-4"
                     />
                   )}
-                  <ArtifactFileList files={files} threadId={threadId} />
+                  <PresentedArtifactFileList
+                    files={files}
+                    threadId={threadId}
+                  />
                   {renderTokenUsage({
                     messages: group.messages,
                     turnUsageMessages,

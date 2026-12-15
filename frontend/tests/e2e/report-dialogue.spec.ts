@@ -6,6 +6,50 @@ import {
   mockLangGraphAPI,
 } from "./utils/mock-api";
 
+test("report delivery folds draft cards while keeping the final download visible", async ({
+  page,
+}) => {
+  const final = "/mnt/user-data/outputs/report/r1/final/report-1.md";
+  const drafts = Array.from(
+    { length: 17 },
+    (_, index) =>
+      `/mnt/user-data/outputs/report/r1/drafts/n${index + 1}/d${index + 1}.md`,
+  );
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        messages: [
+          { id: "h1", type: "human", content: "Generate report" },
+          {
+            id: "a1",
+            type: "ai",
+            content: "Report delivered",
+            tool_calls: [
+              {
+                id: "present-report",
+                name: "present_files",
+                args: { filepaths: [...drafts, final] },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await expect(page.getByText("report-1.md", { exact: true })).toBeVisible();
+  await expect(page.getByText("d1.md", { exact: true })).not.toBeVisible();
+  await expect(
+    page.getByText("Drafts and supporting files (17)"),
+  ).toBeVisible();
+  await page.getByText("Drafts and supporting files (17)").click();
+  await expect(page.getByText("d1.md", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("d17.md", { exact: true })).not.toBeVisible();
+  await expect(page.getByText("report-1.md", { exact: true })).toBeVisible();
+});
+
 test("each accepted report turn shows its own red and green changes after refresh", async ({
   page,
 }) => {

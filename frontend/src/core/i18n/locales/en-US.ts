@@ -33,6 +33,7 @@ export const enUS: Translations = {
     download: "Download",
     thinking: "Thinking",
     artifacts: "Artifacts",
+    reportSupportingFiles: (count) => `Drafts and supporting files (${count})`,
     public: "Public",
     custom: "Custom",
     notAvailableInDemoMode: "Not available in demo mode",

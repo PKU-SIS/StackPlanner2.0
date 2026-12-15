@@ -33,6 +33,7 @@ export const zhCN: Translations = {
     download: "下载",
     thinking: "思考",
     artifacts: "文件",
+    reportSupportingFiles: (count) => `草稿和辅助文件（${count}）`,
     public: "公共",
     custom: "自定义",
     notAvailableInDemoMode: "在演示模式下不可用",

@@ -155,3 +155,51 @@ export function ArtifactFileList({
     </ul>
   );
 }
+
+/** Keep the delivered report visible while folding its intermediate files. */
+export function splitPresentedReportFiles(files: string[]) {
+  const reportFiles = files.filter((file) =>
+    /(?:^|\/)outputs\/report\/r\d+\//.test(file),
+  );
+  if (!reportFiles.some((file) => /\/final\/report-\d+\.md$/.test(file))) {
+    return { visible: files, supporting: [] as string[] };
+  }
+  return {
+    visible: files.filter(
+      (file) =>
+        !reportFiles.includes(file) || /\/final\/report-\d+\.md$/.test(file),
+    ),
+    supporting: files.filter(
+      (file) =>
+        reportFiles.includes(file) && !/\/final\/report-\d+\.md$/.test(file),
+    ),
+  };
+}
+
+export function PresentedArtifactFileList({
+  files,
+  threadId,
+}: {
+  files: string[];
+  threadId: string;
+}) {
+  const { t } = useI18n();
+  const { visible, supporting } = splitPresentedReportFiles(files);
+  return (
+    <div className="space-y-3">
+      <ArtifactFileList files={visible} threadId={threadId} />
+      {supporting.length > 0 && (
+        <details className="border-border/60 rounded-lg border px-3 py-2 text-sm">
+          <summary className="text-muted-foreground cursor-pointer select-none">
+            {t.common.reportSupportingFiles(supporting.length)}
+          </summary>
+          <ArtifactFileList
+            className="mt-3"
+            files={supporting}
+            threadId={threadId}
+          />
+        </details>
+      )}
+    </div>
+  );
+}
