@@ -334,7 +334,36 @@ price_kind=quote_amount表示报价金额，不能自动叫单价；unit_pricing
 }
 
 
+PERCENTAGE_PRICE_GUIDANCE = """
+【百分比报价口径】discount_quotes的discount_percent是原表折扣；reduction_quotes的reduction_percent是原表下浮率。
+两者均保留原始百分数，禁止把下浮率直接称为折扣或擅自取100减其数值；不同计价口径不可合并比较。
+百分点价差不是元差；参考单价/总价可能是公共计价基数，不自动代表实际投标金额，更不能直接作为相同投标单价风险。
+先核同项目、同轮同包、相同基准与结算公式；未核基数不声称已确定谁的实际价格更低。报告用自然语言解释原表口径。
+"""
+
+
+RULES.update({rule_id: RULES.get(rule_id, "") + PERCENTAGE_PRICE_GUIDANCE for rule_id in ("M13", "M14", "M15")})
+
+
+def focus_guidance(rule_id):
+    import os
+
+    if os.getenv("COLLUSION_TEXT_FOCUS") != "1" or rule_id not in {"M01", "M02", "M07"}:
+        return ""
+    return (
+        "【文本线索复核】先按当前规则查看 result_navigation.first_review_locations 指向的优先样例，再从 revie"
+        "w_focus 按需展开。核查同义替换的副作用、共同保留的低频文本及独立的单侧错误。每个组由多个观察组成，不能把同组内不同句子当作同一件事。使用 a"
+        "udit_read_result 的 offset 和 example_offset 取该条各端原文和位置。片段、次数、低频词均不是风险。核实同一标"
+        "的、同一条款、主体身份、公共来源和各端原图。保留未解释的局部差异。区分本次方案、证书、既往合同、采购人和本次竞标人。material_hint 只是"
+        "提示，查封面、合同甲乙方和前后文确认。交接时随每项保留材料归属、双方原句及页码，说明局限。历史合同普通措辞不能与本次响应混比。模板需同一用途与条款，"
+        "不能仅凭相似字样认定已解释。已排除的原文照录和核实的普通填空只计数，不必逐条查询。必要时查看 secondary_text 或原件，未核不宣称排除。"
+        "每项交接注明核到的事实与未解决事项，不规定角色顺序。若工具未返回 review_focus，按实际索引核查。"
+    )
+
+
 def guidance(rule_id):
+    if focus_guidance(rule_id):
+        return focus_guidance(rule_id)
     return COMMON + "\n" + RULES.get(rule_id, "") + "\n" + GENERAL_QUALITY_V2
 
 

@@ -319,10 +319,21 @@ def reuse_observed_tool_facts(facts, messages):
 
 
 class CurrentCodeFactsMiddleware(AgentMiddleware):
-    def __init__(self, adapter, *, compact_paired_source_view=False, compact_control_navigation=False, preloaded_task=None, reuse_tool_facts=False, preserve_lexical_frontier=False):
+    def __init__(
+        self,
+        adapter,
+        *,
+        compact_paired_source_view=False,
+        compact_control_navigation=False,
+        preloaded_task=None,
+        reuse_tool_facts=False,
+        preserve_lexical_frontier=False,
+        report_synthesis_view=False,
+    ):
         self.adapter = adapter
         self.reuse_tool_facts = reuse_tool_facts
         self.preserve_lexical_frontier = preserve_lexical_frontier
+        self.report_synthesis_view = report_synthesis_view
         self.preloaded_action_id = getattr(preloaded_task, "action_id", None)
         self.preloaded_calculation_runs = copy.deepcopy(getattr(preloaded_task, "context_refs", {}).get("audit_calculation_runs", []))
         self.compact_paired_source_view = compact_paired_source_view
@@ -336,6 +347,29 @@ class CurrentCodeFactsMiddleware(AgentMiddleware):
         content = [{"current_project_parties": parties}] if parties is not None else []
         for index in indexes:
             facts = compact_facts(index)
+            protected_semantic_reference = self.report_synthesis_view and any(
+                isinstance(message.content, str) and "$sp_input_ref" in message.content and "common_sentence_semantic_review/groups" in message.content for message in request.messages
+            )
+            if self.report_synthesis_view and not protected_semantic_reference and callable(getattr(self.adapter, "result_root", None)):
+                from .report_synthesis_view import report_synthesis_facts
+
+                source_root = self.adapter.result_root(index["audit_run_id"])
+                projected = report_synthesis_facts(facts, source_root, source_index=compact_facts(index))
+                if projected is not facts:
+                    trace = getattr(self.adapter, "trace", None)
+                    if trace:
+                        deferred = projected["general_quality_review"]["common_sentence_semantic_review"]["groups"]
+                        trace.event(
+                            "reporter.source_synthesis_view",
+                            before_chars=len(json.dumps(facts, ensure_ascii=False)),
+                            after_chars=len(json.dumps(projected, ensure_ascii=False)),
+                            deferred_record_count=deferred["deferred_record_count"],
+                            full_source=deferred["source_file"],
+                            not_a_semantic_review=True,
+                            lexical_frontier_and_phase_artifacts_unchanged=True,
+                            json_repair=False,
+                        )
+                facts = projected
             control_source_view = self.compact_control_navigation and self.reuse_tool_facts
             if control_source_view:
                 facts = bounded_control_facts(facts, preserve_lexical_frontier=self.preserve_lexical_frontier)
@@ -437,6 +471,10 @@ class CurrentCodeFactsMiddleware(AgentMiddleware):
                             "interpretation_boundary": "同一结构类别与不同附加描述并存，不可仅按措辞不同排除类别共现；未核实际值只能待核，不能归入已确认不同。代码未判断负偏离或风险，角色及复核步骤由Central自主选择。",
                         }
                     )
+            if index.get("priority_review"):
+                from .priority_review import view
+
+                content.append(view(index))
             if self.reuse_tool_facts:
                 facts = reuse_observed_tool_facts(facts, request.messages)
             content.append({"code_facts": facts, "fact_index_path": "/mnt/user-data/outputs/bid_audit/" + index["audit_run_id"] + "/facts-index.json"})

@@ -82,14 +82,14 @@ def supplement_m15(ctx, data):
             scope = source_scope(doc, block["text"])
             for table in html_tables(block["raw"], warnings=getattr(ctx, "warnings", None)):
                 grid = table["rows"]
-                if any("折扣" in norm(cell) and "%" in norm(cell) for row in grid[:5] for cell in row):
+                if any(any(label in norm(cell) for label in ("折扣", "下浮率")) and "%" in norm(cell) for row in grid[:5] for cell in row):
                     ambiguities.append(
                         {
                             "document_id": doc["id"],
                             "source_scope": scope,
-                            "reason": "Explicit discount-rate table: reference base amounts are not verified offered unit prices",
+                            "reason": "Explicit percentage-rate table: reference base amounts are not verified offered unit prices",
                             "quote": block["text"],
-                            "evidence": evidence(ctx, doc, block, block["text"], extraction="discount_basis_review"),
+                            "evidence": evidence(ctx, doc, block, block["text"], extraction="percentage_basis_review"),
                         }
                     )
                     continue

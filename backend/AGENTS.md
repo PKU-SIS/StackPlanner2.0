@@ -1506,3 +1506,39 @@ M01 ordinary candidates additionally carry `source_identity_contexts` and `sourc
 `collusion_audit/run_audit.py` bootstraps the backend/harness/vendor paths without requiring the original checkout. `app.experiments.collusion_audit.operator` accepts an explicit PDF-only manifest with bidder/role/round/lot, stages originals atomically and checks hashes plus complete immutable MinerU snapshots before starting per-rule native workers. A host-side queue bounds rule concurrency; it never chooses roles, steps or verdicts. All-no-thinking, empty long-term recall and format-only HTML delivery are explicit dedicated-entry flags. Native FINISH, real file and recorded report hash remain required for publishing. Batch locks and source/input/env fingerprints guard explicit resume; previous attempts and failed costs persist. Keyboard interruption only stops subprocess groups owned by that batch. Shared credential publication is explicitly owner-authorized; never place model credentials or actual service connection URLs in docs/examples. See `docs/COLLUSION_HANDOFF.md` and `tests/test_collusion_operator_handoff.py`.
 
 The operator binds `COLLUSION_OPERATOR_WORKSPACE` only in its host-created rule processes. The existing M03/M04/M07 calculation subprocess additionally accepts that prepared workspace as a write root; default roots are unchanged and request JSON cannot extend them. Original-project checks, immutable parsed facts and role decisions remain unchanged. Tests cover host-only binding and rejection of forged JSON write roots.
+
+
+Explicit percentage quotation compatibility additionally preserves 下浮率(%) as reduction_percent, separate from discount_percent, without complementing values or inferring currency totals. M13 groups statistics by the actual percentage basis; M14 requires matching bases; M15 excludes shared reference bases from offered-unit-price findings. Quote-table cache version advances; original cells, identity checks and arithmetic remain. M13-M15 guidance explains the distinction without changing native scheduling or repairing model output. Regression: test_collusion_reduction_quotes.py.
+
+The same percentage-basis exclusion applies to embedded supplemental M15 tables with explicit 折扣 or 下浮率 percent headers; original quotes and source references remain available as ambiguities instead of offered-unit-price matches. Regression: test_embedded_percentage_base_is_not_an_offered_unit_price.
+
+M06 scan/certificate recall: `bid_audit.m06_recall` supplies PIL-only red-ink/margin/
+scale/quarter-turn preview fingerprints and label-bound certificate-number
+candidates scoped to the same round and lot. `image_records` advances its image
+cache version; original pixels/hashes and display images are never modified.
+Certificate candidates use actual whole-PDF-page endpoints (empty `image_name`),
+retain literal/normalized numbers separately, and mark possible prefix loss and
+mandatory visual review without any risk verdict. Ambiguous multi-page OCR never
+receives an invented page. M06 fact navigation preserves both literal numbers
+and matching basis; OCR enrichment appends rather than overwrites method cautions.
+No model calls, JSON repair, or native scheduling changes. Synthetic regression:
+`test_collusion_m06_scan_recall.py`.
+
+M06 also seeds original-page review when a same-family certificate has a missing
+OCR permit number but both explicitly labelled holder credit code and legal
+representative agree. This is a holder-based review candidate, not a certificate
+identity claim; two conflicting permit numbers disable this fallback. Issuer
+codes, holder names alone, and unpositioned OCR cannot establish a page pair.
+
+
+分册投标预处理：`python -m app.experiments.collusion_audit.split_bids --inputs inputs.json --workspace NEW_WORKSPACE` 接受显式排序的投标分册（bid文档用parts:[{source,label},...]代替source）。PDF页面拼接为一份完整投标书，报价表仍单列；原件字节、分册顺序、页码映射和连接处渲染核验独立留存。每份正文视图PDF单独建MinerU知识库；M10/M11/M12的计算与原文工具自动路由至哈希校验的originals-manifest.json，避免将拼接程序的元数据、字体或结构当成投标特征。未启用预处理的项目沿用既有行为。
+
+报价范围关联：price_rules.resolve_opening_lot仅为未印包号的单行开标表建立独立证据关联；保留source_lot=None，并在validation.opening_lot_resolution记录明细品目与原主标封面。明确冲突仍拒绝；百分比别名不合并折扣与下浮率，引用基数不作为实际货币报价。回归见test_collusion_quote_alias_scope.py。
+
+Local HTML compatibility: report_synthesis_view is default-off in CurrentCodeFactsMiddleware and enabled only for Reporter when local_context_compat and html_format_only are explicit. It defers only oversized verified disk-backed common_sentence_semantic_review.groups; existing group input references block projection. Phase artifacts, lexical frontier, prices and all backing files remain. prompt_references compares shared_source_text_v1 logically while preserving legacy pool pointers; deferred_rule_navigation clears secondary replacement_contexts.examples only with a complete backing path. Regression: test_collusion_report_synthesis_view.py and test_collusion_pooled_fact_reuse.py. No model-output repair or native scheduling changes.
+
+### Optional text evidence review
+
+Use COLLUSION_TEXT_FOCUS=1 only in an isolated collection of new runs with general quality, clean parsed sources, rule-level delivery and default rule parameters. The vendor runner uses focus_match, focus_score and text_focus for M01/M02/M07. focus_cache keys the underlying OCR and original inventory and uses an exclusive lock and atomic install. The M07 worker inherits the flag. The public contract is an indexed short view in focus_delivery, backed by scoped audit_read_result lookups and immutable original evidence. Never treat display limits, term frequency or section hints as decisions. Keep rule guidance and fallback instructions aligned with the returned schema. Test both flag settings and reconcile actual evidence links before enabling new runs. Do not modify an active queue or mix model reports into calculation caches.
+
+Collusion audit priority review is additive. Keep priority_passages and public_image_candidates separate from the original candidate offsets. CurrentCodeFactsMiddleware projects these current-run anchors even when the scoped artifact is incomplete. Only explicit labelled observations from complete results may annotate anchors in priority-review.json. Observations never alter immutable code evidence, routing, protocol checks or report acceptance. Regression tests live in tests/test_collusion_priority_review.py.

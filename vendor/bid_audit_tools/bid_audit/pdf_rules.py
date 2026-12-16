@@ -46,22 +46,42 @@ def image_object_identity(page, key):
             if not isinstance(name, str) or name.startswith("~"):
                 return None  # Inline images have page-local identities.
             resources = current.get("/Resources", {})
-            resources = resources.get_object() if hasattr(resources, "get_object") else resources
+            resources = (
+                resources.get_object()
+                if hasattr(resources, "get_object")
+                else resources
+            )
             objects = resources.get("/XObject", {})
-            objects = objects.get_object() if hasattr(objects, "get_object") else objects
+            objects = (
+                objects.get_object() if hasattr(objects, "get_object") else objects
+            )
             ref = objects[name]
             current = ref.get_object() if hasattr(ref, "get_object") else ref
-        if current.get("/Subtype") != "/Image" or current.get("/ColorSpace") not in {"/DeviceRGB", "/DeviceGray", "/DeviceCMYK"}:
+        if current.get("/Subtype") != "/Image" or current.get("/ColorSpace") not in {
+            "/DeviceRGB",
+            "/DeviceGray",
+            "/DeviceCMYK",
+        }:
             return None
-        identity = ref if hasattr(ref, "idnum") else getattr(current, "indirect_reference", None)
+        identity = (
+            ref
+            if hasattr(ref, "idnum")
+            else getattr(current, "indirect_reference", None)
+        )
         return (identity.idnum, identity.generation) if identity is not None else None
     except (KeyError, AttributeError, TypeError):
         return None
 
 
 def image_records(ctx, doc):
+    from .m06_recall import scan_fingerprints
+
     cache = ctx.cache / (
-        digest((doc["sha256"] + "images-v1" + str(doc.get("pages"))).encode())
+        digest(
+            (
+                doc["sha256"] + "images-v3-public-grid" + str(doc.get("pages"))
+            ).encode()
+        )
         + ".images.json"
     )
     if cache.exists():
@@ -77,7 +97,13 @@ def image_records(ctx, doc):
                     try:
                         identity = image_object_identity(page, key)
                         if identity is not None and identity in fingerprints:
-                            raw.append({**fingerprints[identity], "page": pnum, "image_name": str(key)})
+                            raw.append(
+                                {
+                                    **fingerprints[identity],
+                                    "page": pnum,
+                                    "image_name": str(key),
+                                }
+                            )
                             continue
                         item = images[key]
                         im = item.image.convert("RGB")
@@ -107,12 +133,18 @@ def image_records(ctx, doc):
                                 "pixel_sha256": digest(
                                     str(im.size).encode() + im.tobytes()
                                 ),
+                                "gray_grid": gray.resize((24,24), Image.Resampling.LANCZOS).tobytes().hex(),
                                 "dhash": f"{bits:016x}",
                                 "grayscale_stddev": spread,
+                                "scan_fingerprints": scan_fingerprints(im),
                             }
                         )
                         if identity is not None:
-                            fingerprints[identity] = {k: v for k, v in raw[-1].items() if k not in {"page", "image_name"}}
+                            fingerprints[identity] = {
+                                k: v
+                                for k, v in raw[-1].items()
+                                if k not in {"page", "image_name"}
+                            }
                     except Exception as e:
                         raw.append(
                             {
@@ -159,8 +191,10 @@ def m06(ctx):
             )
     records = [r for d in pdf_docs(ctx) for r in image_records(ctx, d)]
     public = defaultdict(set)
+    references=defaultdict(list)
     for d in pdf_docs(ctx, ("tender", "public_template")):
         for r in image_records(ctx, d):
+            references[(d["round"], d["lot"])].append(r)
             public[(d["round"], d["lot"])].add(r["pixel_sha256"])
     usable = [
         r
@@ -208,26 +242,90 @@ def m06(ctx):
                     "evidence": [a["evidence"], b["evidence"]],
                 }
             )
+    from .m06_recall import (
+        VERSION,
+        certificate_candidates,
+        certificate_observations,
+        scan_match,
+    )
+
+    scan_compared = 0
+    scan_truncated = False
+    for a, b in combinations(unique.values(), 2):
+        if (
+            a["bidder"] == b["bidder"]
+            or (a["round"], a["lot"]) != (b["round"], b["lot"])
+            or a["pixel_sha256"] == b["pixel_sha256"]
+        ):
+            continue
+        if scan_compared >= cap:
+            scan_truncated = True
+            break
+        scan_compared += 1
+        matched = scan_match(a, b)
+        if matched:
+            findings.append(
+                {
+                    "kind": "rotation_normalized_image_candidate",
+                    **matched,
+                    "visual_confirmation_required": True,
+                    "risk_verdict": None,
+                    "evidence": [a["evidence"], b["evidence"]],
+                    "review_note": "Derived scan comparison suppresses red marks and normalizes white margins, scale and quarter-turn rotation. Original pixels/seals remain unchanged. A low layout distance is not certificate identity or collusion; compare owners, serial numbers and original images.",
+                }
+            )
+    observations, unresolved = certificate_observations(ctx)
+    identity_candidates = certificate_candidates(
+        ctx, records, observations=observations
+    )
+    findings.extend(identity_candidates)
+    if scan_truncated:
+        ctx.warnings.append(
+            "Normalized scan pair limit reached; remaining image comparisons not performed; certificate identifier recall is independent of this cap"
+        )
+    if unresolved:
+        ctx.warnings.append(
+            f"{len(unresolved)} certificate source blocks lack a unique physical page; no candidate page guessed"
+        )
     if truncated:
         ctx.warnings.append(
             "Perceptual image pair limit reached; remaining comparisons not performed"
         )
-    return outcome(
+    result = outcome(
         {
             "embedded_images": len(records),
             "usable_images": len(usable),
             "perceptual_pairs_compared": compared,
             "pair_limit_reached": truncated,
             "dhash_threshold": threshold,
+            "scan_recall_version": VERSION,
+            "normalized_scan_pairs_compared": scan_compared,
+            "normalized_scan_pair_limit_reached": scan_truncated,
+            "certificate_identity_candidates": sum(
+                r["kind"] == "certificate_identifier_candidate"
+                for r in identity_candidates
+            ),
+            "certificate_holder_review_candidates": sum(
+                r["kind"] == "certificate_holder_review_candidate"
+                for r in identity_candidates
+            ),
+            "certificate_identifier_observations": len(observations),
+            "unresolved_certificate_source_blocks": len(unresolved),
         },
         findings,
-        status="partial" if truncated else "ok",
+        status="partial" if truncated or scan_truncated or unresolved else "ok",
         limitations=[
-            "Embedded images are compared; vector-only page composition and arbitrary cropped-page matches are not covered.",
+            "Visual fingerprints compare embedded images, not arbitrary page crops. Labelled certificate identity recall can request original whole pages; OCR missing/ambiguous types or pages remain coverage gaps.",
             "dHash is a coarse candidate filter, especially for similar scanned forms; visually compare numbers, seals, and content.",
             "Public template images are excluded by exact decoded-pixel hash; other common logos/product brochures require model exclusion.",
         ],
     )
+
+    from .public_image import public_images
+    result["public_image_candidates"]=public_images(records,references,findings)
+    result["certificate_identifier_observations"] = observations
+    result["certificate_unresolved_sources"] = unresolved
+    return result
 
 
 def parse_pdf_date(value):

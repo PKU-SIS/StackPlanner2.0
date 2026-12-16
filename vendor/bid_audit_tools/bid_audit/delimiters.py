@@ -1,7 +1,8 @@
 """Source-unit delimiter observations; shared position is not a risk verdict."""
 
 import re
-from collections import defaultdict
+from collections import defaultdict, Counter
+from functools import lru_cache
 from difflib import SequenceMatcher
 
 from .core import norm
@@ -16,7 +17,12 @@ CLOSE = {v: k for k, v in PAIRS.items()}
 def delimiter_events(text):
     """Offsets address the original text; width folding is one-to-one only."""
     folded = text.translate(WIDTH)
-    enumerators = {m.end() - 1 for m in re.finditer(r"(?m)^\s*(?:编号\s*)?(?:\d{1,3}|[一二三四五六七八九十]+)[)）]", text)}
+    enumerators = {
+        m.end() - 1
+        for m in re.finditer(
+            r"(?m)^\s*(?:编号\s*)?(?:\d{1,3}|[一二三四五六七八九十]+)[)）]", text
+        )
+    }
     stack, events = [], []
     for i, char in enumerate(folded):
         if char in PAIRS:
@@ -63,8 +69,30 @@ def delimiter_events(text):
     return sorted(events, key=lambda row: row["offset"])
 
 
+@lru_cache(maxsize=32768)
 def _key(text):
     return norm(text.translate(WIDTH))
+
+
+@lru_cache(maxsize=32768)
+def _signature(x):
+    # An exact character-count upper bound on LCS similarity.
+    return Counter(x)
+
+
+def _possible(x, y, threshold):
+    size = len(x) + len(y)
+    if 2 * min(len(x), len(y)) / size < threshold:
+        return False
+    a, b = _signature(x), _signature(y)
+    if len(x) > len(y):
+        a, b = b, a
+    misses = 0
+    for k, n in a.items():
+        misses += max(0, n - b.get(k, 0))
+        if 2 * (min(len(x), len(y)) - misses) / size < threshold:
+            return False
+    return True
 
 
 def _same_position(a, b, threshold=0.85):
@@ -74,9 +102,14 @@ def _same_position(a, b, threshold=0.85):
     # identical paragraph must not be grouped by paragraph similarity alone.
     for side in ("left_context", "right_context"):
         x, y = _key(a[side]), _key(b[side])
-        if not x and not y:
+        if x == y:
             continue
-        if not x or not y or SequenceMatcher(None, x, y, autojunk=False).ratio() < threshold:
+        if (
+            not x
+            or not y
+            or not _possible(x, y, threshold)
+            or SequenceMatcher(None, x, y, autojunk=False).ratio() < threshold
+        ):
             return False
     return True
 
@@ -135,7 +168,12 @@ def audit_delimiters(ctx):
                 (observations if doc["role"] == "bid" else ref_events).append(row)
     exclusions, remaining = [], []
     for row in observations:
-        inherited = [r for r in ref_events if (r["round"], r["lot"]) == (row["round"], row["lot"]) and _same_position(row, r, 0.92)]
+        inherited = [
+            r
+            for r in ref_events
+            if (r["round"], r["lot"]) == (row["round"], row["lot"])
+            and _same_position(row, r, 0.92)
+        ]
         if inherited:
             exclusions.append(
                 {
@@ -151,6 +189,13 @@ def audit_delimiters(ctx):
     for row in remaining:
         scopes[(row["round"], row["lot"], row["kind"], row["family"])].append(row)
     findings = []
+    # A matching substring >=24 must contain an aligned 12-character block
+    # from the needle. Keep the original scoring and source tie order.
+    postings = defaultdict(set)
+    for idx, (_, unit) in enumerate(refs):
+        t = _key(unit["text"])
+        for i in range(len(t) - 11):
+            postings[t[i : i + 12]].add(idx)
     for scope, rows in scopes.items():
         groups = []
         for row in rows:
@@ -165,11 +210,18 @@ def audit_delimiters(ctx):
             comparisons = []
             sample = group[0]
             needle = _key(sample["context"])
-            for doc, unit in refs:
+            indices = set()
+            if len(needle) >= 24:
+                for i in range(0, len(needle) - 11, 12):
+                    indices.update(postings.get(needle[i : i + 12], ()))
+            for idx in sorted(indices):
+                doc, unit = refs[idx]
                 if (doc["round"], doc["lot"]) != scope[:2]:
                     continue
                 haystack = _key(unit["text"])
-                match = SequenceMatcher(None, needle, haystack, autojunk=False).find_longest_match()
+                match = SequenceMatcher(
+                    None, needle, haystack, autojunk=False
+                ).find_longest_match()
                 score = match.size / max(1, min(len(needle), len(haystack)))
                 if match.size < 24 or score < 0.45:
                     continue
@@ -180,14 +232,20 @@ def audit_delimiters(ctx):
                         "reference_unit_delimiter_events": [
                             {
                                 **event,
-                                "context": unit["text"][max(0, event["offset"] - 90) : event["offset"] + 91],
+                                "context": unit["text"][
+                                    max(0, event["offset"] - 90) : event["offset"] + 91
+                                ],
                             }
                             for event in delimiter_events(unit["text"])
                         ],
                         "reference_events_are_source_unit_observations_not_paper_verdicts": True,
                         "reference_text": unit["text"][:6000],
                         "reference_text_truncated": len(unit["text"]) > 6000,
-                        "same_local_anomaly": any(r["document_id"] == doc["id"] and _same_position(sample, r, 0.92) for r in ref_events),
+                        "same_local_anomaly": any(
+                            r["document_id"] == doc["id"]
+                            and _same_position(sample, r, 0.92)
+                            for r in ref_events
+                        ),
                         "evidence": [
                             evidence(
                                 ctx,

@@ -243,7 +243,9 @@ class CollusionProfile:
         self.adapters.general_quality = general_quality
         self.adapters.resilient_delivery = resilient_delivery
         self.tools = self.adapters.build()
-        self.manifest = json.loads((self.project / "manifest.json").read_text())
+        from .split_bids import rule_manifest_path
+
+        self.manifest = json.loads(rule_manifest_path(self.project, self.rule_id).read_text())
 
     def current_parties(self):
         if not self.general_quality:
@@ -768,7 +770,14 @@ class CollusionProfile:
                 AuditDelegationRequestMiddleware(action_id=task.action_id, role=task.subagent_type, trace=self.trace),
                 AuditImageRequestMiddleware(self.trace, adapter=self.adapters if self.quality_controls else None),
                 *(
-                    (CurrentCodeFactsMiddleware(self.adapters, preloaded_task=task if self.report_format == "html" and self.rule_id != "M06" else None, reuse_tool_facts=self.local_context_compat),)
+                    (
+                        CurrentCodeFactsMiddleware(
+                            self.adapters,
+                            preloaded_task=(task if self.report_format == "html" and self.rule_id != "M06" else None),
+                            reuse_tool_facts=self.local_context_compat,
+                            report_synthesis_view=(self.local_context_compat and self.html_format_only and task.subagent_type == "reporter"),
+                        ),
+                    )
                     if self.quality_controls and not (self.local_context_compat and task.subagent_type == "memory_recaller")
                     else ()
                 ),
@@ -849,6 +858,15 @@ class CollusionProfile:
     def observe_result(self, task, result):
         from .recovery import recovery_scope_key
 
+        if getattr(task, "subagent_type", None) in {"coder", "researcher", "perception"}:
+            from .knowledge import atomic
+            from .priority_review import retain
+
+            for index in getattr(self.adapters, "fact_indexes", {}).values():
+                rows = index.get("priority_review", [])
+                if rows and retain(rows, result):
+                    atomic(self.adapters.result_root(index["audit_run_id"]) / "priority-review.json", rows)
+                    self.trace.event("collusion.priority_review", action_id=task.action_id, noted=sum("stage_opinion" in row for row in rows))
         task.recovery_scope_key = recovery_scope_key(self.adapters, task)
         if task.recovery_scope_key is not None:
             self.trace.event(
@@ -953,8 +971,12 @@ class CollusionProfile:
 
         text = guidance(self.rule_id)
         if self.general_quality:
-            from .quality_guidance import CURRENT_PARTY_GUIDANCE, GENERAL_QUALITY_V2, PRIORITY_QUALITY_GUIDANCE, RULES, SCOPED_WORK_GUIDANCE
+            from .quality_guidance import CURRENT_PARTY_GUIDANCE, GENERAL_QUALITY_V2, PRIORITY_QUALITY_GUIDANCE, RULES, SCOPED_WORK_GUIDANCE, focus_guidance
             from .review_quality import guidance as source_guidance
+
+            if focus_guidance(self.rule_id):
+                scoped = SCOPED_WORK_GUIDANCE.split("【大结果的直接核心视图】", 1)[0]
+                return scoped + "\n" + source_guidance(self.rule_id) + "\n按当前原生协议和文件契约交付，保留规则原始证据等级。"
 
             existing = RULES.get(self.rule_id, "")
             if self.rule_id == "M01":
@@ -1112,7 +1134,29 @@ class CollusionProfile:
         return errors
 
     def knowledge_context(self):
-        return self.knowledge.context(logical_ids_only=True) if self.quality_controls else self.knowledge.context()
+        value = self.knowledge.context(logical_ids_only=True) if self.quality_controls else self.knowledge.context()
+        reading = json.loads((self.project / "manifest.json").read_text())
+        if reading.get("preprocessing"):
+            links = {}
+            for doc in reading["documents"]:
+                if doc["id"] in value["documents"]:
+                    value["documents"][doc["id"]].update(bidder=doc.get("bidder"), role=doc["role"], path=doc["path"])
+                for part in doc.get("source_parts", []):
+                    links[part["id"]] = {
+                        "knowledge_document_id": doc["id"],
+                        "volume_label": part["label"],
+                        "merged_page_start": part["merged_page_start"],
+                        "merged_page_end": part["merged_page_end"],
+                        "original_page_start": 1,
+                    }
+            value["original_document_links"] = links
+            value["split_document_note"] = (
+                "知识库只接受knowledge_document_id，原分册ID用于原件project_read/view_image。"
+                "原分册第p页对应合并版merged_page_start+p-1页。"
+                "M10/M11/M12的文件特征只依据原始分册，不依据合并PDF。"
+                "同一投标人的不同分册属于同一套材料，其内部重复不得计为跨投标人风险；文件特征按原分册取证并按投标人汇总。"
+            )
+        return value
 
     def prepare_reader_report(self, task):
         """Trusted run-local format requirements; role/step choices stay native."""

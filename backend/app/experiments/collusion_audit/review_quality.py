@@ -74,6 +74,11 @@ RULES = {
 
 
 def guidance(rule_id):
+    from .quality_guidance import focus_guidance
+
+    if focus_guidance(rule_id):
+        specific = RULES[rule_id].replace("subject_drift_findings与subject_drift_observations", "主语变化").replace("delimiter_structure_findings", "括号").replace("common_reference_differences", "各条的reference与shared_changes")
+        return COMMON.split("【材料角色与参照核验】")[0] + "\n" + specific + "\n" + focus_guidance(rule_id)
     return COMMON + "\n【本规则重点】" + RULES.get(rule_id, "只按当前完整规则核实证据。")
 
 

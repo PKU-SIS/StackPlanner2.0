@@ -152,6 +152,9 @@ def check_workspace(workspace, *, require_knowledge=True):
     workspace = Path(workspace).resolve()
     project = workspace / "project_complete"
     m = read_json(project / "manifest.json")
+    from .split_bids import validate_split_project
+
+    validate_split_project(project)
     for doc in m["documents"]:
         p = (project / doc["path"]).resolve()
         if not p.is_relative_to(project) or not p.is_file() or file_hash(p) != doc["expected_sha256"]:
@@ -365,6 +368,9 @@ def source_identity(workspace, config, env_file):
     ]:
         files += [p for p in parent.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"]
     files += [ROOT / "backend/uv.lock", Path(config), Path(env_file), Path(workspace) / "rules.json", Path(workspace) / "project_complete/manifest.json", Path(workspace) / "knowledge/mineru-v1/index.json"]
+    project = Path(workspace) / "project_complete"
+    if read_json(project / "manifest.json").get("preprocessing"):
+        files += [project / "originals-manifest.json", *sorted((project / "page_maps").glob("*.json"))]
     return {str(p.relative_to(ROOT) if p.is_relative_to(ROOT) else p): file_hash(p) for p in files if p.is_file()}
 
 

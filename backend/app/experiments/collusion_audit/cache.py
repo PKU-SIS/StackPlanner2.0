@@ -14,14 +14,21 @@ def calculate_cached(rule_id, project, outputs, parse_cache, cache_root, *, pars
     from bid_audit.runner import code_fingerprint, run_rule
 
     project, outputs, cache_root = Path(project), Path(outputs), Path(cache_root)
-    manifest = json.loads((project / "manifest.json").read_text())
+    from .split_bids import rule_manifest_path, validate_split_project
+
+    validate_split_project(project)
+    manifest_path = rule_manifest_path(project, rule_id)
+    manifest = json.loads(manifest_path.read_text())
     for d in manifest["documents"]:
         if hashlib.sha256((project / d["path"]).read_bytes()).hexdigest() != d["expected_sha256"]:
             raise ValueError("Source changed before cache lookup")
+    from bid_audit.text_focus import enabled
+
     key = fingerprint(
         {
             "manifest": manifest,
             "rule": rule_id,
+            "focused_text": enabled() and rule_id in {"M01", "M02", "M07", "M08"},
             "code": code_fingerprint(),
             "parsed_texts": fingerprint(parsed_texts) if parsed_texts is not None else None,
             "dependencies": {n: version(n) for n in ["pypdf", "pdfplumber", "pdfminer.six", "Pillow", "python-docx"]},
@@ -42,7 +49,7 @@ def calculate_cached(rule_id, project, outputs, parse_cache, cache_root, *, pars
                 shutil.copytree(folder / "data", target)
             hit = True
         else:
-            result = run_rule(rule_id, project / "manifest.json", outputs / "bid_audit", permitted_root=project, cache_dir=parse_cache, parsed_texts=parsed_texts)
+            result = run_rule(rule_id, manifest_path, outputs / "bid_audit", permitted_root=project, cache_dir=parse_cache, parsed_texts=parsed_texts)
             hit = False
             if result.get("status") != "error":
                 shutil.copytree(outputs / "bid_audit" / result["run_id"], folder / "data")

@@ -152,9 +152,9 @@ def requirement_edit_patterns(ctx):
                 and 1 <= len(after) <= 16
                 and re.search("[\u4e00-\u9fff]", before + after)
             ):
-                groups[(before, after)].append(row)
+                groups[(row["round"], row["lot"], before, after)].append(row)
     result = []
-    for (before, after), rows in groups.items():
+    for (_, _, before, after), rows in groups.items():
         if len({r["bidder"] for r in rows}) < 2:
             continue
         result.append(
@@ -224,50 +224,14 @@ def m02(ctx):
 
 
 def m07(ctx):
-    from .enhanced_tables import align_rows, response_rows
+    from .enhanced_tables import response_rows
 
     recall = shared_passages(ctx)
     passages = recall["findings"]
     findings = paired_anomalies(passages)
     patterns = edit_patterns(passages)
     rows = response_rows(ctx)
-    index, _ = align_rows(rows)
-    changes = defaultdict(list)
-    for (rnd, lot, section, rkey), rr in index.items():
-        for row in rr:
-            a, b = norm(row["requirement"]), norm(row["response"])
-            for tag, i, j, k, z in SequenceMatcher(
-                None, a, b, autojunk=False
-            ).get_opcodes():
-                if tag == "equal" or max(j - i, z - k) > 30:
-                    continue
-                changes[(rnd, lot, section, rkey, tag, a[i:j], b[k:z])].append(row)
-    for key, rr in changes.items():
-        if len({r["bidder"] for r in rr}) < 2:
-            continue
-        findings.append(
-            {
-                "kind": "shared_edit_candidate_not_confirmed_error",
-                "section": key[2],
-                "requirement": rr[0]["requirement"],
-                "before": key[5],
-                "after": key[6],
-                "comparisons": [
-                    {
-                        k: r[k]
-                        for k in [
-                            "document_id",
-                            "bidder",
-                            "response",
-                            "declared_deviation",
-                        ]
-                    }
-                    for r in rr
-                ],
-                "evidence": [e for r in rr for e in r["evidence"]],
-                "review_note": "Same literal modification to an aligned requirement is a candidate, not proof it is erroneous.",
-            }
-        )
+    findings.extend(response_changes(rows))
     return outcome(
         {
             "paired_passages_examined": len(passages),
@@ -723,3 +687,47 @@ def m09(ctx):
             "Original and OCR visible fields are scanned; no external relationship data. Reused certificates/customers/manufacturer identifiers are distinct from bidder principals. No history-derived entity dictionary is used."
         ],
     )
+
+
+def response_changes(rows):
+    from .enhanced_tables import align_rows
+
+    findings = []
+    index, _ = align_rows(rows)
+    changes = defaultdict(list)
+    for (rnd, lot, section, rkey), rr in index.items():
+        for row in rr:
+            a, b = norm(row["requirement"]), norm(row["response"])
+            for tag, i, j, k, z in SequenceMatcher(
+                None, a, b, autojunk=False
+            ).get_opcodes():
+                if tag == "equal" or max(j - i, z - k) > 30:
+                    continue
+                changes[(rnd, lot, section, rkey, tag, a[i:j], b[k:z])].append(row)
+    for key, rr in changes.items():
+        if len({r["bidder"] for r in rr}) < 2:
+            continue
+        findings.append(
+            {
+                "kind": "shared_edit_candidate_not_confirmed_error",
+                "section": key[2],
+                "requirement": rr[0]["requirement"],
+                "before": key[5],
+                "after": key[6],
+                "comparisons": [
+                    {
+                        k: r[k]
+                        for k in [
+                            "document_id",
+                            "bidder",
+                            "response",
+                            "declared_deviation",
+                        ]
+                    }
+                    for r in rr
+                ],
+                "evidence": [e for r in rr for e in r["evidence"]],
+                "review_note": "Same literal modification to an aligned requirement is a candidate, not proof it is erroneous.",
+            }
+        )
+    return findings

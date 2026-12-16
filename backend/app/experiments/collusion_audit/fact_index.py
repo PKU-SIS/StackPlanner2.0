@@ -77,6 +77,9 @@ def build_fact_index(packet):
             key: row[key]
             for key in [
                 "kind",
+                "priority",
+                "family",
+                "example_count",
                 "before",
                 "after",
                 "occurrence_count",
@@ -144,6 +147,25 @@ def build_fact_index(packet):
                 }
                 for ref in refs[:2]
             ]
+        if rid == "M06":
+            navigation.update(
+                {
+                    key: row[key]
+                    for key in [
+                        "certificate_family",
+                        "identifier_match",
+                        "raw_identifiers",
+                        "holder_credit_code",
+                        "holder_representative",
+                        "visual_confirmation_required",
+                        "normalized_dhash_distance",
+                        "fingerprint_bits",
+                        "relative_rotation_degrees",
+                        "quadrant_distances",
+                    ]
+                    if key in row
+                }
+            )
         if rid == "M06" and len(refs) == 2:
             navigation["pair"] = [
                 {
@@ -239,6 +261,10 @@ def build_fact_index(packet):
         # Navigation belongs before verbose per-candidate source details.
         details = index.pop("findings")
         index["findings"] = details
+    if cols.get("priority_passages") or cols.get("public_image_candidates"):
+        from .priority_review import priority_rows
+
+        index["priority_review"] = priority_rows(cols, evidence)
     return index
 
 
@@ -251,10 +277,15 @@ def deferred_rule_navigation(navigation):
         if "candidate_previews" in result:
             result["candidate_previews"] = []
             result["preview_count"] = 0
-    for scope in result.get("supplementary_collections", {}).values():
+    for collection_name, scope in result.get("supplementary_collections", {}).items():
         if not isinstance(scope, dict) or not scope.get("full_collection_path"):
             continue
-        for name in ("records", "source_observation_index"):
+        fields = ("records", "source_observation_index")
+        # These are secondary replacement previews with a complete source file.
+        # Price-source examples remain visible: they can be comparison members.
+        if collection_name == "replacement_contexts":
+            fields += ("examples",)
+        for name in fields:
             if name in scope:
                 scope[name] = []
         scope.update(shown=0, source_observation_index_complete=False, preview_deferred_to_complete_file=True)
@@ -278,6 +309,8 @@ def deferred_legacy_source_navigation(navigation):
 
 
 def compact_facts(index):
+    if index.get("metrics", {}).get("engine") == "text_focus_v1":
+        return {key: index[key] for key in ("rule_id", "audit_run_id", "code_status", "comparison_scope", "collections", "warnings", "result_navigation") if key in index}
     keys = [
         "general_quality_review",
         "rule_id",

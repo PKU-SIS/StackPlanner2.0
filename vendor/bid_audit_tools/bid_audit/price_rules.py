@@ -46,11 +46,15 @@ def metrics(prices):
             "population_cv_percent": str(pop / mean * 100),
             "sample_cv_percent": str(sample / mean * 100),
             "range_yuan": yuan(prices[-1] - prices[0]),
-            "range_over_mean_percent": str(Decimal(prices[-1] - prices[0]) / mean * 100),
+            "range_over_mean_percent": str(
+                Decimal(prices[-1] - prices[0]) / mean * 100
+            ),
             "adjacent_gaps_yuan": [yuan(g) for g in gaps],
             "gap_gcd_yuan": yuan(base),
             "gap_multiples": [g // base for g in gaps] if base else None,
-            "strict_positive_arithmetic_progression": len(prices) >= 3 and base > 0 and len(set(gaps)) == 1,
+            "strict_positive_arithmetic_progression": len(prices) >= 3
+            and base > 0
+            and len(set(gaps)) == 1,
             "all_equal": len(set(prices)) == 1,
             "all_whole_10000_yuan": all(p % 1000000 == 0 for p in prices),
         }
@@ -60,13 +64,14 @@ def quote_lot_numbers(text):
     """Read explicit lot identities from headers and balanced platform footers."""
     compact = norm(text)
     lots = set(re.findall(r"包号:(\d+)", compact))
+    lots.update(re.findall(r"所投采购包:第(\d+)包", compact))
     for parenthesized, bare in re.findall(r"第(?:\((\d+)\)|(\d+))采购包", compact):
         lots.add(parenthesized or bare)
     return lots
 
 
 def quote_table(ctx, doc):
-    key = digest((doc["sha256"] + "quotes-v8-discount").encode())
+    key = digest((doc["sha256"] + "quotes-v10-rate-alias-source-scope").encode())
     cache = ctx.cache / (key + ".quotes.json")
     if cache.exists():
         return json.loads(cache.read_text())
@@ -76,7 +81,9 @@ def quote_table(ctx, doc):
     # form is still rejected; accepted rows must later reconcile against the
     # paired opening total, with unchanged currency and line arithmetic checks.
     forms = re.findall(r"价款形式:(总价|单价|费率)", compact)
-    invalid_form = compact.count("价款形式:") != len(forms) or any(form != "总价" for form in forms)
+    invalid_form = compact.count("价款形式:") != len(forms) or any(
+        form != "总价" for form in forms
+    )
     if doc["role"] == "quote_detail" and ("人民币/元" not in compact or invalid_form):
         raise ValueError(f"{doc['id']}: CNY yuan total-price convention not verified")
     # Normalize PDF line wraps inside identifiers, without selecting one of
@@ -84,16 +91,23 @@ def quote_table(ctx, doc):
     projects = set(re.findall(r"(?:项目编号|采购编号):([.A-Za-z0-9_-]+)", compact))
     bidders = set(re.findall(r"投标人名称[：:]\s*([^\n]+)", raw))
     lots = quote_lot_numbers(raw)
-    if len(projects) != 1 or len(bidders) != 1 or len(lots) != 1:
+    missing_opening_lot = not lots and doc["role"] == "quote_opening"
+    if (
+        len(projects) != 1
+        or len(bidders) != 1
+        or (len(lots) != 1 and not missing_opening_lot)
+    ):
         raise ValueError(f"{doc['id']}: ambiguous project/bidder/lot identity")
     result = {
         "source_project_id": next(iter(projects)),
         "source_bidder": next(iter(bidders)).strip(),
-        "source_lot": next(iter(lots)),
+        "source_lot": next(iter(lots), None),
         "currency": "CNY",
         "rows": [],
     }
-    required = {"品目号", "单价", "数量", "总价"} if doc["role"] == "quote_detail" else set()
+    required = (
+        {"品目号", "单价", "数量", "总价"} if doc["role"] == "quote_detail" else set()
+    )
     with open_pdf(doc["_path"]) as pdf:
         active_headers = None
         for pn, page in enumerate(pdf.pages, 1):
@@ -106,12 +120,27 @@ def quote_table(ctx, doc):
                 if doc["role"] == "quote_detail":
                     if required.issubset(headers):
                         active_headers = headers
-                    elif active_headers and len(headers) == len(active_headers) and (not headers[0] or re.fullmatch(r"\d+-\d+", headers[0])):
+                    elif (
+                        active_headers
+                        and len(headers) == len(active_headers)
+                        and (not headers[0] or re.fullmatch(r"\d+-\d+", headers[0]))
+                    ):
                         headers = active_headers
                         body = data
                     else:
                         continue
-                elif not any(x in headers for x in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)", "折扣(%)")):
+                elif not any(
+                    x in headers
+                    for x in (
+                        "投标总报价(元)",
+                        "投标报价(元/%)",
+                        "投标报价(元)",
+                        "折扣(%)",
+                        "折扣率(%)",
+                        "综合折扣率(%)",
+                        "下浮率(%)",
+                    )
+                ):
                     continue
                 if len(headers) != len(set(headers)):
                     raise ValueError("Duplicate quote headers")
@@ -126,14 +155,22 @@ def quote_table(ctx, doc):
                     ):
                         if "合计" in "".join(norm(v) for v in row):
                             continue
-                        if result["rows"] and not any(norm(cells.get(k)) for k in ("序号", "单价", "数量", "总价")):
+                        if result["rows"] and not any(
+                            norm(cells.get(k)) for k in ("序号", "单价", "数量", "总价")
+                        ):
                             previous = result["rows"][-1]
                             for k, v in cells.items():
                                 if norm(v):
-                                    previous["cells"][k] = str(previous["cells"].get(k) or "") + str(v)
-                            previous.setdefault("continuations", []).append({"page": pn, "table_bbox": list(table.bbox), "row": ri})
+                                    previous["cells"][k] = str(
+                                        previous["cells"].get(k) or ""
+                                    ) + str(v)
+                            previous.setdefault("continuations", []).append(
+                                {"page": pn, "table_bbox": list(table.bbox), "row": ri}
+                            )
                             continue
-                        raise ValueError("Unidentified/continued detail row; explicit adapter required")
+                        raise ValueError(
+                            "Unidentified/continued detail row; explicit adapter required"
+                        )
                     result["rows"].append(
                         {
                             "cells": cells,
@@ -149,8 +186,63 @@ def quote_table(ctx, doc):
     return result
 
 
+def resolve_opening_lot(ctx, detail, opening, dt, ot, lot):
+    """Link an unlabeled opening only with independent original cover proof."""
+    if ot["source_lot"] is not None:
+        if ot["source_lot"] != lot:
+            raise ValueError("Opening/detail identity mismatch")
+        return None
+    if dt["source_lot"] != lot or len(ot["rows"]) != 1:
+        raise ValueError("Missing opening lot cannot be reconciled")
+    services = {
+        norm(r["cells"].get("服务名称") or r["cells"].get("货物名称"))
+        for r in dt["rows"]
+    }
+    if len(services) != 1 or not all(services):
+        raise ValueError("Unlabeled opening requires a unique detail service")
+    if not all(
+        re.fullmatch(re.escape(lot) + r"-\d+", norm(r["cells"].get("品目号")))
+        for r in dt["rows"]
+    ):
+        raise ValueError("Detail item does not independently identify selected lot")
+    opening_name = norm(ot["rows"][0]["cells"].get("采购项目名称/包名称"))
+    if not opening_name.endswith("/" + next(iter(services))):
+        raise ValueError("Unlabeled opening service differs from paired detail")
+    candidates = [
+        d
+        for d in ctx.documents("bid")
+        if (d["bidder"], d["round"], d["lot"])
+        == (detail["bidder"], detail["round"], lot)
+    ]
+    proof = []
+    for doc in candidates:
+        pages = [p for p in ctx.pages(doc) if p["page"] <= 3]
+        text = "\n".join(p["text"] for p in pages)
+        compact = norm(text)
+        projects = set(re.findall(r"(?:项目编号|采购编号):([.A-Za-z0-9_-]+)", compact))
+        if (
+            projects == {dt["source_project_id"]}
+            and quote_lot_numbers(text) == {lot}
+            and norm(detail["bidder"]) in compact
+        ):
+            proof.extend(ctx.evidence(doc, p["page"], quote=p["text"]) for p in pages)
+    if not proof:
+        raise ValueError(
+            "Unlabeled opening lacks independent original project/bidder/lot cover proof"
+        )
+    row = dt["rows"][0]
+    proof.append(ctx.evidence(detail, row["page"], cells=row["cells"]))
+    return {
+        "printed_opening_lot": None,
+        "resolved_lot": lot,
+        "method": "paired_detail_item_service_and_original_bid_cover",
+        "evidence": proof,
+    }
+
+
 def quotes(ctx):
     ctx._discount_quotes = []
+    ctx._reduction_quotes = []
     paired = defaultdict(dict)
     for d in ctx.documents("quote_detail", "quote_opening"):
         if d["_path"].suffix.lower() != ".pdf":
@@ -165,22 +257,43 @@ def quotes(ctx):
             raise ValueError(f"Missing paired quote: {bidder}")
         d, o = pair["quote_detail"], pair["quote_opening"]
         dt, ot = quote_table(ctx, d), quote_table(ctx, o)
-        if any(dt[k] != ot[k] for k in ("source_project_id", "source_bidder", "source_lot")):
+        if any(dt[k] != ot[k] for k in ("source_project_id", "source_bidder")):
             raise ValueError("Opening/detail identity mismatch")
         if norm(dt["source_bidder"]) != norm(bidder) or dt["source_lot"] != lot:
             raise ValueError("Manifest and quote identity mismatch")
+        lot_resolution = resolve_opening_lot(ctx, d, o, dt, ot, lot)
         if len(ot["rows"]) != 1:
             raise ValueError("Opening summary must contain exactly one lot row")
         oc = ot["rows"][0]["cells"]
-        if "折扣(%)" in oc:
-            from .discount_quotes import parse_discount_pair
+        from .discount_quotes import RATE_BASES, parse_discount_pair
 
-            if any(k in oc for k in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)")):
-                raise ValueError("Mixed discount and amount opening headers require explicit basis review")
-            ctx._discount_quotes.append(parse_discount_pair(ctx, d, o, dt, ot))
-            ctx.warnings.append("Explicit discount quote retained separately; reference base amounts are not actual monetary bids")
+        if any(header in oc for header in RATE_BASES):
+            if any(
+                k in oc for k in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)")
+            ):
+                raise ValueError(
+                    "Mixed discount and amount opening headers require explicit basis review"
+                )
+            rate_quote = parse_discount_pair(ctx, d, o, dt, ot)
+            if lot_resolution:
+                rate_quote["validation"]["opening_lot_resolution"] = lot_resolution
+            target = (
+                ctx._discount_quotes
+                if rate_quote["price_basis"] == "discount_percent"
+                else ctx._reduction_quotes
+            )
+            target.append(rate_quote)
+            ctx.warnings.append(
+                "Explicit percentage basis retained separately; reference base amounts are not actual monetary bids"
+            )
             continue
-        opening = money(next(v for k, v in oc.items() if k in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)")))
+        opening = money(
+            next(
+                v
+                for k, v in oc.items()
+                if k in ("投标总报价(元)", "投标报价(元/%)", "投标报价(元)")
+            )
+        )
         items = []
         for r in dt["rows"]:
             cells = r["cells"]
@@ -194,7 +307,9 @@ def quotes(ctx):
             item_id = norm(cells["品目号"]) + "/" + norm(cells.get("序号"))
             unit_needs_review = len(q[2]) > 8 or "公司" in q[2]
             if unit_needs_review:
-                ctx.warnings.append(f"{d['id']} item {item_id}: suspicious quantity unit; excluded from list-price alignment")
+                ctx.warnings.append(
+                    f"{d['id']} item {item_id}: suspicious quantity unit; excluded from list-price alignment"
+                )
             items.append(
                 {
                     "item_id": item_id,
@@ -235,8 +350,15 @@ def quotes(ctx):
                 "total_cents": opening,
                 "total_yuan": yuan(opening),
                 "items": items,
-                "opening_evidence": ctx.evidence(o, ot["rows"][0]["page"], table_bbox=ot["rows"][0]["table_bbox"]),
+                "opening_evidence": ctx.evidence(
+                    o, ot["rows"][0]["page"], table_bbox=ot["rows"][0]["table_bbox"]
+                ),
                 "validation": {
+                    **(
+                        {"opening_lot_resolution": lot_resolution}
+                        if lot_resolution
+                        else {}
+                    ),
                     "identities_match": True,
                     "line_arithmetic_matches": True,
                     "opening_total_matches": True,
@@ -262,7 +384,9 @@ def _amount_m13(ctx):
                 "round": scope[0],
                 "lot": scope[1],
                 "statistics": metrics([r["total_cents"] for r in rr]),
-                "sorted_quotes": [{"bidder": r["bidder"], "total_yuan": r["total_yuan"]} for r in rr],
+                "sorted_quotes": [
+                    {"bidder": r["bidder"], "total_yuan": r["total_yuan"]} for r in rr
+                ],
                 "pairwise_gaps": [
                     {
                         "bidder_a": a["bidder"],
@@ -299,7 +423,8 @@ def _amount_m14(ctx):
             if a["round"] == b["round"]:
                 continue
             sig = lambda r: sorted(  # noqa: E731 - preserve the existing local key callable
-                (i["item_id"], i["product"], i["model"], i["quantity"], i["unit"]) for i in r["items"]
+                (i["item_id"], i["product"], i["model"], i["quantity"], i["unit"])
+                for i in r["items"]
             )
             if sig(a) != sig(b):
                 incomparable.append(
@@ -311,7 +436,12 @@ def _amount_m14(ctx):
                 )
                 continue
             rank = lambda x: (  # noqa: E731 - preserve the existing local key callable
-                1 + sum(y["total_cents"] < x["total_cents"] for y in rows if (y["round"], y["lot"]) == (x["round"], x["lot"]))
+                1
+                + sum(
+                    y["total_cents"] < x["total_cents"]
+                    for y in rows
+                    if (y["round"], y["lot"]) == (x["round"], x["lot"])
+                )
             )
             delta = b["total_cents"] - a["total_cents"]
             findings.append(
@@ -371,7 +501,11 @@ def _amount_m15(ctx):
         bb, amb_b = unique_items(b)
         common = sorted(aa.keys() & bb.keys())
         if len(common) < 2:
-            eligibility = "not_applicable" if min(len(a["items"]), len(b["items"])) < 2 else "insufficient_data"
+            eligibility = (
+                "not_applicable"
+                if min(len(a["items"]), len(b["items"])) < 2
+                else "insufficient_data"
+            )
             na.append(
                 {
                     "bidder_a": a["bidder"],
@@ -384,7 +518,9 @@ def _amount_m15(ctx):
                 }
             )
             continue
-        matches = [k for k in common if aa[k]["unit_price_cents"] == bb[k]["unit_price_cents"]]
+        matches = [
+            k for k in common if aa[k]["unit_price_cents"] == bb[k]["unit_price_cents"]
+        ]
         findings.append(
             {
                 "kind": "aligned_line_price_comparison",
@@ -412,7 +548,8 @@ def _amount_m15(ctx):
                     }
                     for k in common
                 ],
-                "evidence": [aa[k]["evidence"] for k in common] + [bb[k]["evidence"] for k in common],
+                "evidence": [aa[k]["evidence"] for k in common]
+                + [bb[k]["evidence"] for k in common],
             }
         )
     return outcome(
@@ -420,7 +557,11 @@ def _amount_m15(ctx):
         findings,
         not_applicable_pairs=na,
         records=rows,
-        status="ok" if findings else "not_applicable" if na and all(x["eligibility_status"] == "not_applicable" for x in na) else "insufficient_data",
+        status="ok"
+        if findings
+        else "not_applicable"
+        if na and all(x["eligibility_status"] == "not_applicable" for x in na)
+        else "insufficient_data",
         limitations=[
             "Alignment uses procurement item code, name and unit, independent of row order. Repeated ambiguous keys and suspicious units are excluded; differing models/specifications require review.",
             "Fixed/regulated prices and standard template quantities need model exclusion; zero prices are omitted.",

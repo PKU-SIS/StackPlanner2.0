@@ -64,7 +64,12 @@ def image_ocr(ctx, data):
                 e["material_type_hint"] == "public_credit_material" for e in endpoints
             )
         finding["review_note"] = (
-            "OCR is page/chunk context, not cropped image identity or visual review. Exact public-credit hints are navigation only; compare certificate owner, identifiers and actual paired images."
+            (
+                finding.get("review_note", "") + "\n"
+                if finding.get("review_note")
+                else ""
+            )
+            + "OCR is page/chunk context, not cropped image identity or visual review. Exact public-credit hints are navigation only; compare certificate owner, identifiers and actual paired images."
         )
     data["metrics"]["ocr_endpoint_type_counts"] = dict(types)
     data["metrics"]["ocr_candidate_endpoints_collected"] = sum(

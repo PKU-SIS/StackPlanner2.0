@@ -1268,3 +1268,41 @@ M12通用PDF兼容：命名导航目标无法定位页码（None、负值或单�
 围串标轻量质量修正：近同段交接保留已读的独立异常；合同/共同客户来源先核章节归属；连续编号的相邻报价续表保留双端来源并提供精确行和。只增强来源事实和审核提示，不改变原生调度、JSON处理或既有报告。
 
 M01候选证据预览现保留对应合同的原始甲乙方字段与来源页，避免把历史封面与后续条款分开判断；M13明确最大公约数不等于固定报价步长。来源字段不自动作风险结论，普通合同内容和真实异常都保留供原生智能体复核。
+
+
+Explicit percentage quotation compatibility additionally preserves 下浮率(%) as reduction_percent, separate from discount_percent, without complementing values or inferring currency totals. M13 groups statistics by the actual percentage basis; M14 requires matching bases; M15 excludes shared reference bases from offered-unit-price findings. Quote-table cache version advances; original cells, identity checks and arithmetic remain. M13-M15 guidance explains the distinction without changing native scheduling or repairing model output. Regression: test_collusion_reduction_quotes.py.
+
+The same percentage-basis exclusion applies to embedded supplemental M15 tables with explicit 折扣 or 下浮率 percent headers; original quotes and source references remain available as ambiguities instead of offered-unit-price matches. Regression: test_embedded_percentage_base_is_not_an_offered_unit_price.
+
+M06 scan recall additionally compares derived previews at quarter-turn rotations,
+normalizes margins and scale, and suppresses red ink for matching only. Original
+PDFs, hashes, displayed seals and prior comparison paths remain unchanged.
+Label-bound certificate numbers from original text or persisted single-page
+MinerU blocks provide an independent recall path, including an explicitly marked
+possible one-letter prefix loss with an identical long numeric core. These are
+review candidates: full original pages, literal numbers and source quotes remain
+available; layout or holder equality alone does not prove certificate identity
+or collusion. Unpositioned/mixed sources and comparison caps remain explicit.
+
+M06 also seeds original-page review when a same-family certificate has a missing
+OCR permit number but both explicitly labelled holder credit code and legal
+representative agree. This is a holder-based review candidate, not a certificate
+identity claim; two conflicting permit numbers disable this fallback. Issuer
+codes, holder names alone, and unpositioned OCR cannot establish a page pair.
+
+
+分册投标预处理：`python -m app.experiments.collusion_audit.split_bids --inputs inputs.json --workspace NEW_WORKSPACE` 接受显式排序的投标分册（bid文档用parts:[{source,label},...]代替source）。PDF页面拼接为一份完整投标书，报价表仍单列；原件字节、分册顺序、页码映射和连接处渲染核验独立留存。每份正文视图PDF单独建MinerU知识库；M10/M11/M12的计算与原文工具自动路由至哈希校验的originals-manifest.json，避免将拼接程序的元数据、字体或结构当成投标特征。未启用预处理的项目沿用既有行为。
+
+折扣报价兼容：保留“折扣／折扣率／综合折扣率”的原始表头；折扣与下浮率分开。开标表缺包号时，必须由配套明细的品目、服务名和原投标书封面共同核验范围，禁止凭目录或清单猜测。
+
+围串标本机HTML兼容模式：Reporter对已持久化的超大初始语义候选数组使用带实际来源的撰写视图，保留阶段取证、词级异常、报价、反证和局限；取证角色仍可读取完整候选。既有文本池按原值比较以复用相同工具事实；replacement_contexts的二级examples与既有全量文件延迟读取保持一致，报价示例不删。原始结果不变，不作风险判断、不修复JSON、不改变原生角色调度。
+
+### 围串标文本审核可选模式
+
+在独立审核进程设置 `COLLUSION_TEXT_FOCUS=1`，使用通用质量模式、逐规则结果交付、原件及带版本的解析文本。M01、M02、M07 在没有自定义规则参数时共享文本计算，M02、M07 再共享表格及结构检测。默认关闭。不要在仍有队列或旧计算进程的工作目录里热更新工具。
+
+工具返回的 `result_navigation.first_review_locations` 按类别列出阅读起点，`review_focus` 是有上限的短摘录。序号为从零开始的组号和组内号。通过 `audit_read_result(run_id, collection="findings", offset=组号, example_offset=组内号)` 查看对应原文。低优先记录可查 `secondary_text`，与公共来源相同且未发现冲突的普通文字仅留排除统计。召回和排序有局限，工具不直接判断风险。
+
+### 围串标专项复核
+
+启用 COLLUSION_TEXT_FOCUS=1 并使用结构化文档时，M01、M02、M07、M08 在原始候选之外补充双端连续正文和页码，M08 仅提示共同异常标点。M06 根据同轮、同包的公共图片补充近似来源。优先复核项是待核线索，完整记录在对应计算目录的 priority_passages.jsonl 或 public_image_candidates.jsonl。近似来源不代表排除，仍应独立核查投标人添加的内容和具体材料身份。

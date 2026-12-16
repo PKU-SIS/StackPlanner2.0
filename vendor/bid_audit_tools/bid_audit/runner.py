@@ -68,7 +68,13 @@ def run_rule(
         raise ValueError("Unknown rule id")
     start = time.monotonic()
     output_root = Path(output_root).resolve()
-    run_id = rule_id + "_" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S") + "_" + uuid.uuid4().hex[:10]
+    run_id = (
+        rule_id
+        + "_"
+        + datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        + "_"
+        + uuid.uuid4().hex[:10]
+    )
     out = output_root / run_id
     out.mkdir(parents=True, exist_ok=False)
     base = {
@@ -90,20 +96,49 @@ def run_rule(
             cache_dir or output_root / ".cache",
             permitted_root=permitted_root,
         )
-        if int(rule_id[1:]) <= 12 and not any(len({d["bidder"] for d in ds}) >= 2 for ds in groups(ctx.documents("bid")).values()):
+        from .text_focus import enabled
+
+        focused = (
+            enabled()
+            and rule_id in ("M01", "M02", "M07")
+            and any(v.get("source_view_version") for v in (parsed_texts or {}).values())
+            and not ctx.params
+        )
+        if int(rule_id[1:]) <= 12 and not any(
+            len({d["bidder"] for d in ds}) >= 2
+            for ds in groups(ctx.documents("bid")).values()
+        ):
             data = outcome(
                 status="insufficient_data",
-                limitations=["At least two bidders in the same round and lot are required."],
+                limitations=[
+                    "At least two bidders in the same round and lot are required."
+                ],
             )
-        elif rule_id in ("M06", "M10", "M11", "M12") and not any(len({d["bidder"] for d in ds}) >= 2 for ds in groups([d for d in ctx.documents("bid") if d["_path"].suffix.lower() == ".pdf"]).values()):
+        elif rule_id in ("M06", "M10", "M11", "M12") and not any(
+            len({d["bidder"] for d in ds}) >= 2
+            for ds in groups(
+                [d for d in ctx.documents("bid") if d["_path"].suffix.lower() == ".pdf"]
+            ).values()
+        ):
             data = outcome(
                 status="insufficient_data",
-                limitations=["This rule requires original PDFs from at least two bidders in the same round and lot."],
+                limitations=[
+                    "This rule requires original PDFs from at least two bidders in the same round and lot."
+                ],
             )
+        elif focused:
+            from .structured_text import attach
+            from .text_focus import project
+
+            attach(ctx, parsed_texts)
+            data = project(ctx, rule_id)
         elif rule_id == "M01":
             from .m01_recall import audit_m01
 
-            if any(value.get("source_view_version") for value in (parsed_texts or {}).values()):
+            if any(
+                value.get("source_view_version")
+                for value in (parsed_texts or {}).values()
+            ):
                 from .structured_text import attach, shared_passages
 
                 attach(ctx, parsed_texts)
@@ -118,12 +153,18 @@ def run_rule(
             data = run_enhanced(ctx, rule_id)
         else:
             data = TOOLS[rule_id](ctx)
-        from .source_quality import enrich
+        if not focused:
+            from .source_quality import enrich
 
-        data = enrich(ctx, rule_id, data, parsed_texts)
-        from .quality_signals import enrich as quality_enrich
+            data = enrich(ctx, rule_id, data, parsed_texts)
+            from .quality_signals import enrich as quality_enrich
 
-        data = quality_enrich(ctx, rule_id, data)
+            data = quality_enrich(ctx, rule_id, data)
+        if enabled() and (focused or rule_id=="M08") and data.get("status")!="insufficient_data":
+            from .priority_passages import groups_for_review, select_passages
+            from .focus_cache import obtain
+            passages,_=obtain(ctx,"passages",groups_for_review)
+            data["priority_passages"]=select_passages(passages,rule_id)
         warnings = sorted(set(ctx.warnings))
         if warnings and data["status"] == "ok":
             data["status"] = "partial"
@@ -139,7 +180,9 @@ def run_rule(
         for name, items in collections.items():
             with (out / (name + ".jsonl")).open("w", encoding="utf-8") as f:
                 for item in items:
-                    f.write(json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n")
+                    f.write(
+                        json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n"
+                    )
         dump(out / "sources.json", ctx.source_inventory())
         dump(out / "manifest.snapshot.json", ctx.manifest)
         summary = {
@@ -148,7 +191,10 @@ def run_rule(
             "warnings": warnings,
             "manifest_sha256": file_hash(manifest_path),
             "parameters": ctx.params,
-            "collections": {k: {"count": len(v), "file": k + ".jsonl"} for k, v in collections.items()},
+            "collections": {
+                k: {"count": len(v), "file": k + ".jsonl"}
+                for k, v in collections.items()
+            },
             "evidence_count": len(evidence),
             "finding_count": len(collections["findings"]),
             "elapsed_seconds": round(time.monotonic() - start, 3),
@@ -157,7 +203,9 @@ def run_rule(
         # Imported versions are part of the audit environment, without imposing network access.
         from importlib.metadata import version
 
-        summary["dependencies"] = {k: version(k) for k in ("pypdf", "pdfplumber", "Pillow", "python-docx")}
+        summary["dependencies"] = {
+            k: version(k) for k in ("pypdf", "pdfplumber", "Pillow", "python-docx")
+        }
     except Exception as e:
         summary = {
             **base,
@@ -167,7 +215,9 @@ def run_rule(
             "evidence_count": None,
             "collections": {},
             "elapsed_seconds": round(time.monotonic() - start, 3),
-            "limitations": ["Execution failed. Do not interpret this result as zero anomalies."],
+            "limitations": [
+                "Execution failed. Do not interpret this result as zero anomalies."
+            ],
         }
         (out / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
     dump(out / "result.json", summary)
@@ -177,7 +227,12 @@ def run_rule(
 def read_result(run_directory, collection="findings", offset=0, limit=5):
     root = Path(run_directory).resolve()
     summary = json.loads((root / "result.json").read_text())
-    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 20:
+    if (
+        type(offset) is not int
+        or offset < 0
+        or type(limit) is not int
+        or not 1 <= limit <= 20
+    ):
         raise ValueError("offset >= 0 and 1 <= limit <= 20 required")
     if collection not in summary["collections"]:
         raise ValueError("Unknown result collection")
@@ -197,5 +252,7 @@ def read_result(run_directory, collection="findings", offset=0, limit=5):
         "offset": offset,
         "total": spec["count"],
         "items": items,
-        "next_offset": offset + len(items) if offset + len(items) < spec["count"] else None,
+        "next_offset": offset + len(items)
+        if offset + len(items) < spec["count"]
+        else None,
     }

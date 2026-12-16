@@ -11,6 +11,7 @@ GUIDE = (
     "本条事实中的$sp_input_ref=[来源,JSON Pointer]引用本次输入中完全相同的原值："
     "task为本次sp-subagent-task JSON，tool:调用编号为该次实际工具JSON，note为本条事实数组。"
     "所有不同事实及原文均保留；沿引用按原值理解，不需要额外读文件。"
+    "工具含_source_text_transport时，先按该工具的texts展开_source_text_ref；已有$sp_input_ref亦先按真实来源展开，再沿JSON Pointer取原值（含中间父节点引用）；原文本池路径仍有效。"
     "这是输入传输去重，不是阶段JSON修复。"
 )
 
@@ -31,19 +32,47 @@ def _has_marker(v):
     return False
 
 
+def _expanded_source_root(value):
+    """Compare logical source values, retaining legacy text-pool addresses."""
+    spec = value.get("_source_text_transport") if isinstance(value, dict) else None
+    if not isinstance(spec, dict) or spec.get("encoding") != "shared_source_text_v1":
+        return value
+    from .fact_context import expand_repeated_source_text
+
+    try:
+        expanded = expand_repeated_source_text(value)
+        if not isinstance(expanded, dict) or set(expanded) != set(value) - {"_source_text_transport"}:
+            return value
+        return {key: value[key] if key == "_source_text_transport" else expanded[key] for key in value}
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return value
+
+
 def expand_references(value, roots):
+    roots = {anchor: _expanded_source_root(body) for anchor, body in roots.items()}
+
+    def dereference(node, seen):
+        while isinstance(node, dict) and set(node) == {REF}:
+            node, seen = resolve(*node[REF], seen)
+        return node, seen
+
+    def resolve(anchor, path, seen):
+        token = (anchor, path)
+        if token in seen:
+            raise ValueError("cyclic input reference")
+        chain = (*seen, token)
+        node = roots[anchor]
+        for part in path.split("/")[1:]:
+            node, chain = dereference(node, chain)
+            part = part.replace("~1", "/").replace("~0", "~")
+            node = node[int(part)] if isinstance(node, list) else node[part]
+        return node, chain
+
     def visit(v, seen=()):
         if isinstance(v, dict):
             if set(v) == {REF}:
-                anchor, path = v[REF]
-                token = (anchor, path)
-                if token in seen:
-                    raise ValueError("cyclic input reference")
-                node = roots[anchor]
-                for part in path.split("/")[1:]:
-                    part = part.replace("~1", "/").replace("~0", "~")
-                    node = node[int(part)] if isinstance(node, list) else node[part]
-                return visit(node, (*seen, token))
+                node, chain = resolve(*v[REF], seen)
+                return visit(node, chain)
             return {k: visit(x, seen) for k, x in v.items()}
         if isinstance(v, list):
             return [visit(x, seen) for x in v]
@@ -93,10 +122,17 @@ def deduplicate_note(note, messages, action_id=None, *, preserve_mapping_order=F
                 pass
         elif isinstance(m, ToolMessage) and m.tool_call_id:
             try:
-                anchor, body = "tool:" + m.tool_call_id, json.loads(m.content)
+                anchor, body = "tool:" + m.tool_call_id, _expanded_source_root(json.loads(m.content))
             except (ValueError, TypeError):
                 pass
-        if anchor and anchor not in roots and not _has_marker(body):
+        if anchor and anchor not in roots:
+            if _has_marker(body):
+                try:
+                    body = expand_references(body, {**roots, anchor: body})
+                except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+                    continue
+                if _has_marker(body):
+                    continue
             roots[anchor] = body
             scan(body, anchor)
 

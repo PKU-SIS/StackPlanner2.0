@@ -263,7 +263,9 @@ class AuditTools:
         if self._context is None:
             from bid_audit.core import Context
 
-            self._context = Context(self.project / "manifest.json", self.cache, permitted_root=self.project)
+            from .split_bids import rule_manifest_path
+
+            self._context = Context(rule_manifest_path(self.project, self.rule_id), self.cache, permitted_root=self.project)
         return self._context
 
     def result_root(self, run_id, *, preparing=False):
@@ -315,6 +317,10 @@ class AuditTools:
         return {"index_path": virtual + "/read_pages/index.json", "rows_per_page": 10, "collections": overview, "note": "原始记录无损分页，无模型判断；用read_file读取索引和页面，若next_offset非空须继续读完字符窗口。"}
 
     def build(self):
+        import os
+
+        focused = self.quality_controls and self.rule_level_review and self.rule_id in ("M01", "M02", "M07") and os.getenv("COLLUSION_TEXT_FOCUS") == "1"
+
         async def calculate(manifest_path: str = "/project/manifest.json") -> str:
             def invoke():
                 if manifest_path not in {"/project/manifest.json", "project/manifest.json", "manifest.json"}:
@@ -343,7 +349,9 @@ class AuditTools:
                     else:
                         result = calculate_cached(self.rule_id, self.project, self.outputs, self.cache, self.shared_cache, parsed_texts=derived)
                 else:
-                    result = run_rule(self.rule_id, self.project / "manifest.json", self.outputs / "bid_audit", permitted_root=self.project, cache_dir=self.cache, parsed_texts=derived)
+                    from .split_bids import rule_manifest_path
+
+                    result = run_rule(self.rule_id, rule_manifest_path(self.project, self.rule_id), self.outputs / "bid_audit", permitted_root=self.project, cache_dir=self.cache, parsed_texts=derived)
                 result["result_directory"] = "/mnt/user-data/outputs/bid_audit/" + result["run_id"]
                 self.runs.append(result)
                 if result.get("status") == "error":
@@ -369,7 +377,17 @@ class AuditTools:
                         # a second top-level copy to the model.
                         result.pop("general_quality_review", None)
                         atomic(self.result_root(result["run_id"]) / "facts-index.json", index)
-                    if self.rule_id == "M01" and len(json.dumps(packet, ensure_ascii=False)) > 80000:
+                    if self.quality_controls and result.get("metrics", {}).get("engine") == "text_focus_v1":
+                        from .focus_delivery import navigation
+                        from .full_results import unpack_complete_result
+
+                        cols = unpack_complete_result(packet)["collections"]
+                        nav = navigation(cols["findings"], cols["evidence"], result["result_directory"], self.rule_id)
+                        index["result_navigation"] = nav
+                        result["result_navigation"] = nav
+                        result["code_result_delivery"] = "focused_rule_evidence"
+                        atomic(self.result_root(result["run_id"]) / "facts-index.json", index)
+                    elif self.rule_id == "M01" and len(json.dumps(packet, ensure_ascii=False)) > 80000:
                         from .full_results import unpack_complete_result
                         from .m01_delivery import materialize_candidates
 
@@ -421,18 +439,22 @@ class AuditTools:
 
             return await self.recorded("audit_read_complete", {"run_id": run_id}, invoke)
 
-        async def read_result(run_id: str, collection: str = "findings", offset: int = 0, limit: int = 10) -> str:
+        async def read_result(run_id: str, collection: str = "findings", offset: int = 0, limit: int = 10, example_offset: int | None = None) -> str:
             def invoke():
                 from bid_audit.runner import read_result
 
                 root = self.result_root(run_id)
+                if example_offset is not None:
+                    from .focus_delivery import lookup
+
+                    return lookup(root, run_id, collection, offset, example_offset)
                 if self.quality_controls and self.rule_level_review:
                     from .bounded_records import read_bounded
 
                     return read_bounded(lambda identity, name, start, count: read_result(root, name, start, count), run_id, collection, offset, limit)
                 return read_result(root, collection, offset, limit)
 
-            return await self.recorded("audit_read_result", {"run_id": run_id, "collection": collection, "offset": offset, "limit": limit}, invoke)
+            return await self.recorded("audit_read_result", {"run_id": run_id, "collection": collection, "offset": offset, "limit": limit, **({"example_offset": example_offset} if example_offset is not None else {})}, invoke)
 
         async def collection_overview(run_id: str, collection: str = "findings") -> str:
             def invoke():
@@ -529,6 +551,8 @@ class AuditTools:
             def invoke():
                 if page_start < 1 or not 1 <= page_count <= 5 or text_offset < 0:
                     raise ValueError("Valid physical page and page_count 1..5 required")
+                from .split_bids import source_locations
+
                 ctx = self.context()
                 doc = ctx.by_id[document_id]
                 pages = ctx.pages(doc)
@@ -539,6 +563,7 @@ class AuditTools:
                     result.append(
                         {
                             "physical_page": page["page"],
+                            "original_locations": source_locations(doc, page["page"]),
                             "text": text[text_offset : text_offset + 18000],
                             "text_offset": text_offset,
                             "text_chars": len(text),
@@ -633,7 +658,9 @@ class AuditTools:
                         "note": "原件提取文本；扫描/表格局限需原图核验；DOCX/TXT不编造物理页码。",
                     }
                 if file_path in {"/project/manifest.json", "manifest.json"}:
-                    path = self.project / "manifest.json"
+                    from .split_bids import rule_manifest_path
+
+                    path = rule_manifest_path(self.project, self.rule_id)
                 else:
                     prefix = "/mnt/user-data/outputs/"
                     if not file_path.startswith(prefix):
@@ -683,6 +710,9 @@ class AuditTools:
 
         from .vision import build_view_tool
 
+        async def standard_read(run_id: str, collection: str = "findings", offset: int = 0, limit: int = 10) -> str:
+            return await read_result(run_id, collection, offset, limit)
+
         extra = []
         if self.knowledge is not None:
             from .knowledge_tools import build_knowledge_tools
@@ -690,7 +720,7 @@ class AuditTools:
             extra = build_knowledge_tools(self)
         if self.rule_level_review:
             extra.append(make("audit_read_complete", read_complete, "小结果一次返回全部代码集合；common+row恢复原记录。M01大结果明确返回索引和完整持久化路径，可读任意候选；不要重复申请超出上下文的整包。仅当前注册run_id可读。"))
-        if self.rule_id == "M01" and self.rule_level_review:
+        if self.rule_id == "M01" and self.rule_level_review and not focused:
             from .m01_delivery import build_candidate_tool
 
             extra.append(build_candidate_tool(self))
@@ -709,16 +739,20 @@ class AuditTools:
                 calculate,
                 self.rule_id
                 + (
-                    " 对清洁原件执行指定规则代码，一次返回全部结果与全部集合，complete_code_result内common+row即原记录，含全部字段和正文；不作模型风险判定。"
+                    " 运行当前规则。先查看 result_navigation.review_focus，用 audit_read_result 回查对应原文和页码。没有该字段则使用实际返回的完整结果或索引。线索需要核实。"
+                    if focused
+                    else " 对清洁原件执行指定规则代码，一次返回全部结果与全部集合，complete_code_result内common+row即原记录，含全部字段和正文；不作模型风险判定。"
                     if self.rule_level_review
                     else " 对清洁项目原件执行指定规则代码，返回计算范围、状态、候选集合和run_id；不作风险判定。请先执行此工具，再读取结果、复核原件。"
                 ),
             ),
             make(
                 "audit_read_result",
-                read_result,
+                read_result if focused else standard_read,
                 (
-                    "读取当前规则结果集合；offset从0开始，limit1..200。小集合可用limit=total一次读取；每次最多60000字符且每条记录完整，next_offset非空须按实际游标继续；证据E000001对应evidence offset=0。"
+                    "读取线索。组号与组内号从0开始。用 collection=findings, offset=组号, example_offset=组内号 读取单条和对应各端原文。也可不传example_offset，分页查任意集合，包括secondary_text。"
+                    if focused
+                    else "读取当前规则结果集合；offset从0开始，limit1..200。小集合可用limit=total一次读取；每次最多60000字符且每条记录完整，next_offset非空须按实际游标继续；证据E000001对应evidence offset=0。"
                     if self.quality_controls and self.rule_level_review
                     else "分页读取当前规则运行的 findings/evidence/records/review_rows 等集合；offset从0开始，limit最多20；证据E000001对应evidence offset=0。"
                 ),

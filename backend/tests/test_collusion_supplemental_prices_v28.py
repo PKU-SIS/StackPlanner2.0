@@ -131,3 +131,16 @@ def test_currency_in_value_cell_is_not_silently_inherited_from_primary_cny():
     d = collect([table("70001.00美元", "70001.00美元", "单价")], [table("70001.00元", "70001.00元", "单价")])
     assert not d["supplemental_quote_comparisons"]
     assert {r["currency"] for r in d["supplemental_quote_observations"]} == {"USD", "CNY"}
+
+
+@pytest.mark.parametrize("rate_header", ["下浮率（%）", "折扣（%）"])
+def test_embedded_percentage_base_is_not_an_offered_unit_price(rate_header):
+    text = (
+        "<table><tr><td>设备名称</td><td>单位</td><td>单价(元)</td><td>" + rate_header + "</td></tr>"
+        "<tr><td>合成物资甲</td><td>批</td><td>1100.00</td><td>5.00</td></tr>"
+        "<tr><td>合成物资乙</td><td>批</td><td>2200.00</td><td>5.00</td></tr></table>"
+    )
+    out = collect([text], [text])
+    assert not out["supplemental_quote_observations"]
+    assert not out["supplemental_quote_comparisons"]
+    assert out["supplemental_quote_ambiguities"]

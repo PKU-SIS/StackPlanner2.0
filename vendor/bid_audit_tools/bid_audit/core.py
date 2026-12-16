@@ -185,9 +185,16 @@ class Context:
         return pages
 
     def evidence(self, doc, page, quote='', **extra):
+        origins = []
+        if type(page) is int:
+            origins = [{'document_id': part['id'], 'path': part['path'],
+                        'sha256': part['expected_sha256'], 'label': part['label'],
+                        'page': page - part['merged_page_start'] + 1}
+                       for part in doc.get('source_parts', [])
+                       if part['merged_page_start'] <= page <= part['merged_page_end']]
         return {'document_id': doc['id'], 'path': doc['path'], 'sha256': doc['sha256'],
                 'bidder': doc.get('bidder'), 'round': doc['round'], 'lot': doc['lot'],
-                'page': page, 'quote': quote, **extra}
+                'page': page, 'quote': quote, **({'original_locations': origins} if origins else {}), **extra}
 
     def verify_quote(self, ref):
         doc = self.by_id[ref['document_id']]
