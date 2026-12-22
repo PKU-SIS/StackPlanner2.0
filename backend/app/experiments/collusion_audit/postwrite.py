@@ -142,5 +142,8 @@ class PostWriteProtocolProjection:
             self.trace.event("reporter.postwrite_protocol_projection", action_id=self.action_id, report_path=self.report_path, written_report_sha256=sha, full_written_html_retained=True, past_tool_roles_removed=True, json_repair=False)
         settings = {**(getattr(request, "model_settings", None) or {}), "tool_choice": "none"}
         if self.json_mode:
+            # Only the receipt turn is bounded here. Never lower the HTML-writing budget.
+            limits = (settings.pop("max_completion_tokens", None), settings.get("max_tokens"), getattr(getattr(request, "model", None), "max_tokens", None))
+            settings["max_tokens"] = min([2048] + [n for n in limits if isinstance(n, int) and n > 0])
             settings["response_format"] = {"type": "json_object"}
         return request.override(messages=messages, tools=[], model_settings=settings)

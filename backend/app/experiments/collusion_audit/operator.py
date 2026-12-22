@@ -405,7 +405,8 @@ def publish_results(batch, rules, results, elapsed):
                 shutil.copy2(source, dest)
                 record = {**record, "report": str(dest.relative_to(batch)), "report_sha256": file_hash(dest)}
                 selected.append(record)
-        rows.append("<tr><td>" + html.escape(rule) + "</td><td>" + (f'<a href="reports/{rule}.html">打开HTML报告</a>' if record in selected else "未成功交付；查看轨迹和错误") + "</td></tr>")
+        detail = "运行中或等待派发" if not record else html.escape(str(record.get("failure_reason") or "未成功交付，请查看本次轨迹和错误"))
+        rows.append("<tr><td>" + html.escape(rule) + "</td><td>" + (f'<a href="reports/{rule}.html">打开HTML报告</a>' if record in selected else detail) + "</td></tr>")
     manifest = {
         "results": selected,
         "all_attempts_cost": _totals(all_attempts),
@@ -513,10 +514,17 @@ def run_batch(workspace, config, env_file, *, batch_name, rules=None, concurrenc
                             except json.JSONDecodeError:
                                 pass
                 record = {**trace.metrics(time.monotonic() - start), **record}
+                from .failures import diagnose
+
+                record.update(diagnose(record, {}))
                 save_json(attempt / "metrics.json", record)
             record = {**record, "attempt_directory": str(attempt)}
             if record.get("status") == "completed" and not valid_delivery(record):
                 record = {**record, "status": "failed", "delivery_error": "Native finish, validated real HTML and its hash are required"}
+            if record.get("status") == "failed" and not record.get("failure_code"):
+                from .failures import diagnose
+
+                record.update(diagnose(record, {}))
             return record
 
         status = {}
@@ -528,6 +536,7 @@ def run_batch(workspace, config, env_file, *, batch_name, rules=None, concurrenc
                 "planned_rules": rules,
                 "completed_rules": [r for r in rules if results.get(r, {}).get("status") == "completed" and results[r].get("native_finish") and results[r].get("report_valid")],
                 "failed_rules": [r for r in rules if r in results and results[r].get("status") != "completed"],
+                "failure_reasons": {r: results[r].get("failure_reason") for r in rules if r in results and results[r].get("status") == "failed"},
                 "active_rules": active,
                 "concurrency": concurrency,
                 "elapsed_seconds_this_session": time.monotonic() - started,

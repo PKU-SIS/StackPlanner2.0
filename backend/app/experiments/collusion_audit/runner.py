@@ -443,9 +443,17 @@ async def run_rule_task(
             "actual_code_result_delivery": [r.get("code_result_delivery") for r in profile.adapters.runs],
         }
     )
+    if not valid:
+        from .failures import diagnose
+
+        metrics.update(diagnose(metrics, state, no_action=getattr(getattr(profile, "control_retry", None), "exhausted", False), events=directory / "events.jsonl"))
+        metrics["error"] = metrics["error"] or metrics["failure_reason"]
+        trace.event("collusion.delivery_failed", code=metrics["failure_code"], reason=metrics["failure_reason"])
     write(directory / "metrics.json", metrics)
     write(directory / "final_state.json", trace.safe(state))
     summary = {key: metrics[key] for key in ["rule_id", "rule_name", "status", "error", "duration_seconds", "llm_totals", "business_tool_calls", "business_tool_errors", "code_tool_statuses", "report_valid"]}
+    if not valid:
+        summary.update(failure_code=metrics["failure_code"], failure_reason=metrics["failure_reason"])
     write(directory / "attempt-summary.json", summary)
     return summary
 

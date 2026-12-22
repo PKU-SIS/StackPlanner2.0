@@ -187,6 +187,8 @@ class StreamingReporterModel(ChatOpenAI):
                 except TimeoutError as exc:
                     raise ReporterOutputIdleTimeout(f"No ordinary text or tool argument progress for {self.normal_output_timeout:g}s") from exc
                 await asyncio.to_thread(recorder.record, chunk)
+                if recorder.context and recorder.context.get("postwrite_guard"):
+                    recorder.context["postwrite_guard"].feed(chunk.text)
                 yield chunk
             if not recorder.stats["normal_chars"] or recorder.stats["finish_reason"] not in {"stop", "tool_calls", "function_call", "length", "content_filter"}:
                 raise IncompleteReporterStream("Stream ended without usable ordinary output and/or a recorded finish_reason; partial output retained, not repaired")

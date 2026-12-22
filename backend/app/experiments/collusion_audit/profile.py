@@ -7,6 +7,7 @@ from pathlib import Path
 from deerflow.sp.extensions import SPExecutionExtensions
 
 from .central_decision import CentralDecisionMiddleware, central_model_overrides, central_reader_guidance, central_skill
+from .control_retry import AuditControlMiddleware
 from .tools import AuditTools
 
 COMPUTATION_STAGE_SCOPE = "调用当前规则RULE_ID的现成代码审核工具，返回真实audit_run_id、status、warnings、统计和原始集合入口；获取集合规模与记录结构，作为research_observation阶段Artifact返回，供后续语义复核使用。"
@@ -733,6 +734,7 @@ class CollusionProfile:
             from .report_edits import build_revision_tool
 
             self.tools.append(build_revision_tool(self.adapters))
+        self.control_retry = AuditControlMiddleware(self.trace) if self.quality_controls and self.html_format_only and self.report_format == "html" else None
         return SPExecutionExtensions(
             tools=tuple(self.tools),
             central_recovery_owned=self.central_efficiency,
@@ -743,6 +745,7 @@ class CollusionProfile:
                 ),
                 CompactControlScopeMiddleware(enabled=True),
                 *((CentralDecisionMiddleware(self),) if self.central_efficiency else ()),
+                *((self.control_retry,) if self.control_retry else ()),
             )
             if self.quality_controls
             else (),
@@ -1203,6 +1206,7 @@ class CollusionProfile:
         metadata["audit_context_binding"] = {"rule_id": self.rule_id, "calculation_run_ids": runs, "sp_execution_run_id": task.run_id, "format": "html", "host_stamped": True}
         paths = metadata.get("created_paths")
         errors, warnings = [], []
+        price_errors = []
         ignored_non_html_paths = []
         # A native file recovery can preserve an auxiliary stem/Markdown claim
         # beside the actual current HTML. Validate the HTML contract without
@@ -1232,7 +1236,9 @@ class CollusionProfile:
                     from .numeric_integrity import calculation_feedback
 
                     for index in self.adapters.fact_indexes.values():
-                        review["errors"] += calculation_feedback(text, index.get("general_quality_review", {}))
+                        issues = calculation_feedback(text, index.get("general_quality_review", {}), warnings=review["warnings"])
+                        price_errors.extend(issues)
+                        review["errors"] += issues
                 errors += review["errors"]
                 warnings += review["warnings"]
         metadata["reader_report_checks"] = {"passed": not errors, "errors": list(dict.fromkeys(errors)), "warnings": list(dict.fromkeys(warnings)), "json_repair": False}
@@ -1245,7 +1251,7 @@ class CollusionProfile:
             metadata["completion_status"] = "partial"
             metadata["evidence_gaps"] = list(dict.fromkeys([*(metadata.get("evidence_gaps") or []), *errors]))
             result.result = str(result.result or "") + "\n读者HTML交付检查未通过：" + "; ".join(dict.fromkeys(errors))
-        self.trace.event("collusion.reader_report_validation", action_id=task.action_id, passed=not errors, errors=errors, json_repair=False)
+        self.trace.event("collusion.reader_report_validation", action_id=task.action_id, passed=not errors, errors=errors, price_errors=price_errors, warnings=warnings, json_repair=False)
 
     def reader_finish_error(self, action, context):
         """Validate a selected real HTML without choosing an author or next step."""

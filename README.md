@@ -23,6 +23,8 @@ Gateway、ThreadState、Checkpoint、Artifact、Sandbox、Subagent 与 Web UI。
 
 ## 围串标审核交接入口（CollusionAudit）
 
+专用 HTML 审核入口要求主控实际发起可用的控制动作。仅返回普通文字时在当前决策内最多提醒两次。报告写入后的阶段交接单独限制在 2,048 tokens 内，遇到重复生成或截断时可凭已核验的写入回执单独重试一次。报价校验按行列识别主体，近似值及归属不清的表述记录为提示。交付失败原因可在批次 index.html、status.json 及逐项 metrics.json 中查看。
+
 见[完整中文交接手册](docs/COLLUSION_HANDOFF.md)：独立安装、显式PDF清单、每份PDF一个MinerU知识库、持久快照、可配置并发、逐规则HTML和完整轨迹/开销。当前围串标运行仅验证Qwen3.8-27B；所有角色关闭thinking，长期召回不调用模型，Central保留原生调度。仓库不附带任何已有项目原件、解析快照、结果或轨迹。
 
 ## Why SP2.0
