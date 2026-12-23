@@ -1,6 +1,8 @@
 """Validate inputs offline or run isolated audits from the repository root."""
 
 import argparse
+import os
+import time
 import json
 import subprocess
 import sys
@@ -30,6 +32,43 @@ def load_cases(path: Path, case_id: int | None = None) -> list[AuditCase]:
     raise ValueError(f"Unknown case_id {case_id}")
 
 
+def interrupted(target, case_id, code, elapsed):
+    from tender_audit.worker import save
+    from tender_audit.observability import AuditTrace
+
+    trace = AuditTrace(target)
+    for fname, records in [
+        ("model_calls.jsonl", trace.model_records),
+        ("tool_calls.jsonl", trace.tool_records),
+    ]:
+        path = target / fname
+        if path.exists():
+            with path.open() as stream:
+                for line in stream:
+                    try:
+                        records.append(json.loads(line))
+                    except ValueError:
+                        break
+    stage = target / "live-stage.json"
+    metrics = trace.metrics(elapsed)
+    metrics.update(
+        case_id=case_id,
+        status="failed",
+        failure_code=code,
+        failure_stage=json.loads(stage.read_text())["stage"]
+        if stage.exists()
+        else "startup",
+        native_finish_observed=False,
+        token_usage_complete=False,
+        stop_reason=code,
+        ragflow_calls=metrics["tools"]["ragflow_calls"],
+        attempt_dir=str(target),
+    )
+    save(target / "metrics.json", metrics)
+    save(target / "attempt-summary.json", metrics)
+    return metrics
+
+
 def run_case(case: AuditCase, directory: Path) -> dict:
     name = f"case_{case.case_id:02d}"
     source = directory / "inputs" / f"{name}.json"
@@ -46,22 +85,38 @@ def run_case(case: AuditCase, directory: Path) -> dict:
         "--enable-live-audit",
     ]
     failure = {"case_id": case.case_id, "status": "failed", "log": f"{name}.log"}
+    start = time.monotonic()
     try:
         source.write_text(
             json.dumps(case.public_dict(), ensure_ascii=False), encoding="utf-8"
         )
         with (directory / f"{name}.log").open("w") as log:
             process = subprocess.run(
-                command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=1900
+                command,
+                cwd=ROOT,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=float(os.getenv("TENDER_AUDIT_RULE_TIMEOUT_SECONDS", "1800"))
+                + 60,
             )
         summary = target / "attempt-summary.json"
         if not summary.is_file():
-            return {**failure, "exit_code": process.returncode}
+            return {
+                **failure,
+                **interrupted(
+                    target, case.case_id, "WORKER_EXIT", time.monotonic() - start
+                ),
+                "exit_code": process.returncode,
+            }
         row = json.loads(summary.read_text())
         if process.returncode and row["status"] == "completed":
             return {**failure, "exit_code": process.returncode}
         return row
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+    except subprocess.TimeoutExpired:
+        return interrupted(
+            target, case.case_id, "RULE_TIMEOUT", time.monotonic() - start
+        )
+    except (OSError, ValueError) as exc:
         return {**failure, "error": str(exc)}
 
 

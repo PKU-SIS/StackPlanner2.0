@@ -38,9 +38,9 @@ class ScriptedModel(BaseChatModel):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured_research", [False, True])
 @pytest.mark.parametrize(
-    "research_rounds", [1, 3, pytest.param(0, id="ledger-recovery")]
+    ("entrypoint", "research_rounds"),
+    [(e, n) for e in ("graph", "worker") for n in (1, 3, 0)] + [("review", 3)],
 )
-@pytest.mark.parametrize("entrypoint", ["graph", "worker"])
 async def test_native_research_report_accept_finish_with_full_sources(
     tmp_path, monkeypatch, structured_research, entrypoint, research_rounds
 ):
@@ -143,6 +143,13 @@ async def test_native_research_report_accept_finish_with_full_sources(
         ],
     }
 
+    review = entrypoint == "review" and research_rounds == 3
+    if review:
+        report.update(
+            needs_review=True,
+            reference="收费不一致。合同附件未提供，另需复核付款期限。",
+        )
+
     def respond(messages, tool_names):
         text = "\n".join(str(m.content) for m in messages)
         role = (
@@ -191,7 +198,9 @@ async def test_native_research_report_accept_finish_with_full_sources(
                             "name": "local_search_tool",
                             "args": {
                                 "query": q + str(seen[role]),
-                                "gap": f"维度{seen[role]}",
+                                "gap": "合同"
+                                if review and seen[role] <= 2 and i == 0
+                                else f"维度{seen[role]}-{i}",
                             },
                         }
                         for i, q in enumerate(("前附表收费", "合同收费"))
@@ -213,7 +222,11 @@ async def test_native_research_report_accept_finish_with_full_sources(
                         "artifact_content": content,
                         "artifact_metadata": {
                             "completion_status": "complete",
-                            "evidence_gaps": [],
+                            "evidence_gaps": [
+                                "合同附件未提供，无法核实付款期限，需要人工复核"
+                            ]
+                            if review
+                            else [],
                             "disclosed_limitations": [],
                         },
                     },
@@ -227,6 +240,8 @@ async def test_native_research_report_accept_finish_with_full_sources(
                 "tender_full_evidence" in text and "local_search_tool" not in tool_names
             )
             assert case.rule_content in text
+            if review:
+                assert "业务待复核事项" in text
             return AIMessage(
                 content=json.dumps(
                     {
@@ -235,7 +250,11 @@ async def test_native_research_report_accept_finish_with_full_sources(
                         "artifact_content": report,
                         "artifact_metadata": {
                             "completion_status": "complete",
-                            "evidence_gaps": [],
+                            "evidence_gaps": [
+                                "合同附件未提供，无法核实付款期限，需要人工复核"
+                            ]
+                            if review
+                            else [],
                             "disclosed_limitations": [],
                             "filename": f"audit-case-{case.case_id:02d}.json",
                         },
@@ -243,6 +262,9 @@ async def test_native_research_report_accept_finish_with_full_sources(
                     ensure_ascii=False,
                 )
             )
+        assert "sp-text-delivery-protocol" not in text
+        if review and seen[role] == 3:
+            return AIMessage(content="已完成")
         assert "sp_recall_memory" not in tool_names
         assert "sp-closed-loop-verification" not in text
         if seen[role] < 3:
@@ -255,7 +277,10 @@ async def test_native_research_report_accept_finish_with_full_sources(
                         "name": "sp_delegate",
                         "args": {
                             "target_agent": target,
-                            "task": "按完整规则审核并交付" + historical_fault
+                            "task": (
+                                "核对价格计算口径" if review else "按完整规则审核并交付"
+                            )
+                            + historical_fault
                             if target == "researcher"
                             else "根据完整原文输出JSON报告",
                             "expected_output": "完整研究与证据"
@@ -350,8 +375,12 @@ async def test_native_research_report_accept_finish_with_full_sources(
         run_id = state["sp_loop_run_id"]
         assert json.loads((directory / "result.json").read_text()) == report
         assert (directory / "native-events").exists()
-    assert seen == {"central": 3, "researcher": research_rounds + 1, "reporter": 1}
-    assert len(trace.model_records) == research_rounds + 5
+    assert seen == {
+        "central": 3 + int(review),
+        "researcher": research_rounds + 1,
+        "reporter": 1,
+    }
+    assert len(trace.model_records) == research_rounds + 5 + int(review)
     assert not any("summari" in r["agent"] for r in trace.model_records)
     ref = selected_report(state, run_id)
     assert ref is not None, state.get("sp_last_handler_result")

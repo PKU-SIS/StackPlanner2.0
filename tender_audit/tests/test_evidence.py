@@ -100,3 +100,22 @@ def test_required_sources_have_priority_and_never_truncate(tmp_path):
         assert (tmp_path / "audit-sources" / row["path"].split("/")[-1]).exists()
     with pytest.raises(ValueError, match="Required cited"):
         ledger.packet("late", limit=20, require_references=True)
+
+
+def test_budget_feedback_keeps_shared_sources_and_original_notice():
+    body = "原文" * 2000
+    value = {"dataset_id": "bound", "chunks": [hit("c", body)]}
+    messages = [
+        ToolMessage(
+            content=json.dumps(x, ensure_ascii=False),
+            name="local_search_tool",
+            tool_call_id=str(i),
+        )
+        for i, x in enumerate(
+            [value, value, {"status": "gap_followup_used", "gap": "支付"}]
+        )
+    ]
+    projected, stats = project_sources(messages, dataset_id="bound")
+    assert stats["applied"] and stats["unique_sources"] == 1
+    assert projected[-1] is messages[-1]
+    assert sum(m.content.count(body) for m in projected) == 1

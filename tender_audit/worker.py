@@ -28,7 +28,12 @@ def save(path, value):
 
 def initialize(directory, case):
     load_dotenv(APP / ".env", override=False)
-    required = ("DEEPSEEK_API_KEY", "RAGFLOW_API_URL", "RAGFLOW_API_KEY")
+    snapshot = os.getenv("TENDER_SNAPSHOT_FILE")
+    local = os.getenv("TENDER_LOCAL_QWEN") == "1"
+    model_key = "VLLM_API_KEY" if local else "DEEPSEEK_API_KEY"
+    required = (
+        (model_key,) if snapshot else (model_key, "RAGFLOW_API_URL", "RAGFLOW_API_KEY")
+    )
     missing = [name for name in required if not os.getenv(name, "").strip()]
     if missing:
         raise ValueError("Missing environment variables: " + ", ".join(missing))
@@ -39,7 +44,7 @@ def initialize(directory, case):
         DEER_FLOW_CONFIG_PATH=str(config_file),
         DEER_FLOW_PROJECT_ROOT=str(ROOT),
         DEER_FLOW_HOME=str(directory / "runtime"),
-        DEER_FLOW_LLM_REQUEST_TIMEOUT_SECONDS="300",
+        DEER_FLOW_LLM_REQUEST_TIMEOUT_SECONDS="540" if local else "300",
     )
     from tender_audit.observability import AuditTrace
     from tender_audit.tools import RagTool, configure
@@ -48,9 +53,37 @@ def initialize(directory, case):
     from tender_audit.profile import AuditProfile
     from deerflow.config.app_config import AppConfig, set_app_config
 
-    secrets = (os.environ["DEEPSEEK_API_KEY"], os.environ["RAGFLOW_API_KEY"])
+    secrets = (os.environ[model_key], os.getenv("RAGFLOW_API_KEY", ""))
     trace = AuditTrace(directory, secrets=secrets)
-    app = AppConfig.from_file(config_file)
+    if local:
+        import yaml
+
+        settings = yaml.safe_load(config_file.read_text())
+        model = settings["models"][0]
+        model.update(
+            model=os.environ["DCC_MODEL_NAME"],
+            base_url=os.environ["DCC_MODEL_BASE_URL"],
+            api_key=os.environ[model_key],
+            use="deerflow.models.vllm_provider:VllmChatModel",
+            temperature=0,
+            timeout=480,
+            disable_streaming=True,
+            # The executor merges repetition_penalty into the base extra_body.
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+            when_thinking_enabled={
+                "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}
+            },
+            when_thinking_disabled={
+                "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}
+            },
+        )
+        model["name"] = "local-qwen"
+        model["display_name"] = "Local Qwen"
+        for role in settings["subagents"]["agents"].values():
+            role["model"] = "local-qwen"
+        app = AppConfig.model_validate(settings)
+    else:
+        app = AppConfig.from_file(config_file)
     payload = app.model_dump(mode="python")
     payload["skills"]["path"] = str(APP / "skills")
     payload["models"][0]["callbacks"] = [trace]
@@ -68,17 +101,30 @@ def initialize(directory, case):
 
     get_paths().ensure_thread_dirs(identity, user_id=user)
     outputs = get_paths().sandbox_outputs_dir(identity, user_id=user)
-    url = os.environ["RAGFLOW_API_URL"].rstrip("/")
+    transport = None
+    if snapshot:
+        import httpx
+        from tender_audit.snapshot import Snapshot
+
+        transport = httpx.MockTransport(
+            Snapshot(Path(snapshot), case.dataset_id).respond
+        )
+    url = (
+        "https://snapshot.invalid"
+        if snapshot
+        else os.environ["RAGFLOW_API_URL"].rstrip("/")
+    )
     if not url.endswith("/api/v1/retrieval"):
         url += "/api/v1/retrieval"
     control = ResearchControl()
     ledger = EvidenceLedger(case.dataset_id, outputs)
     rag = RagTool(
         url,
-        os.environ["RAGFLOW_API_KEY"],
+        os.getenv("RAGFLOW_API_KEY", "snapshot"),
         case.dataset_id,
         trace,
         outputs,
+        transport=transport,
         control=control,
         ledger=ledger,
     )
@@ -89,6 +135,8 @@ def initialize(directory, case):
         trace,
         context_window=int(os.environ.get("TENDER_CONTEXT_WINDOW", "1048576")),
     )
+    profile.snapshot_mode = bool(snapshot)
+    profile.constrained = local and os.getenv("TENDER_JSON_MODE") == "1"
     configure(trace, rag)
     from deerflow.models import create_chat_model
 
@@ -102,7 +150,9 @@ def initialize(directory, case):
         "client_max_retries": model.root_client.max_retries,
         "timeout": str(model.request_timeout),
         "max_tokens": model.max_tokens,
-        "thinking": True,
+        "thinking": not local,
+        "json_mode_without_tools": profile.constrained,
+        "retrieval": "snapshot_bm25" if snapshot else "ragflow",
         "connection_header": dict(model.default_headers or {}).get("Connection"),
         "framework_file": __import__(
             "deerflow.sp.runtime", fromlist=["make_sp_agent"]
@@ -220,7 +270,12 @@ async def run(directory, case):
     }
     save(directory / "input.json", case.public_dict())
     save(directory / "public-contract.json", state_input["sp_task_contract"])
+    from tender_audit.delivery import diagnose
+
     start = time.monotonic()
+    budget = float(os.getenv("TENDER_AUDIT_RULE_TIMEOUT_SECONDS", "1800"))
+    profile.deadline = start + budget
+    profile.reserve_seconds = min(300, budget * 0.3)
     state = {}
     error = None
     iterator = None
@@ -236,15 +291,19 @@ async def run(directory, case):
             context=context,
             stream_mode=["values", "custom"],
         ).__aiter__()
-        async with asyncio.timeout(1800):
+        async with asyncio.timeout(budget):
             pending = asyncio.create_task(anext(iterator))
             try:
                 while True:
                     done, _ = await asyncio.wait({pending}, timeout=1)
                     if not done:
-                        if time.monotonic() - trace.last_progress > 360:
+                        if time.monotonic() - trace.last_progress > (
+                            600 if os.getenv("TENDER_LOCAL_QWEN") == "1" else 360
+                        ):
                             stop = "no_progress_timeout"
-                            raise TimeoutError("No observable progress for 360 seconds")
+                            raise TimeoutError(
+                                "No observable progress within the configured window"
+                            )
                         continue
                     try:
                         kind, payload = pending.result()
@@ -295,13 +354,30 @@ async def run(directory, case):
         else "invalid_result"
     )
     (directory / "artifact_raw.json").write_text(raw)
-    if validation["valid"]:
+    if status == "completed":
         save(directory / "result.json", validation["parsed_result"])
     save(directory / "validation.json", validation)
     save(directory / "final_state.json", trace.safe(state))
     metrics = trace.metrics(time.monotonic() - start)
     metrics["retrieval_control"] = rag.metrics()
+    code = diagnose(state, bool(ref), stop, validation["valid"])
+    if profile.control.failed_queries and not ref and code != "RULE_TIMEOUT":
+        code = "SOURCE_ACCESS_FAILED"
     metrics.update(
+        failure_code=code,
+        failure_stage=trace.model_records[-1]["agent"]
+        if code and trace.model_records
+        else None,
+        attempts=profile.attempts,
+        control_retries=sorted(profile.control_retries),
+        remaining_seconds=max(0, profile.deadline - time.monotonic()),
+        model_timeouts=sum(
+            "timeout" in str(r.get("error_type", "")).lower()
+            or (r.get("error_type") == "CancelledError" and r["duration_ms"] >= 299000)
+            for r in trace.model_records
+        ),
+        business_limits=profile.unresolved,
+        retrieval="snapshot_bm25" if os.getenv("TENDER_SNAPSHOT_FILE") else "ragflow",
         case_id=case.case_id,
         status=status,
         error=error,
@@ -316,12 +392,15 @@ async def run(directory, case):
     save(directory / "metrics.json", metrics)
     summary = {
         "case_id": case.case_id,
+        "failure_code": code,
+        "failure_stage": metrics["failure_stage"],
         "status": status,
         "duration_seconds": metrics["duration_seconds"],
         "stop_reason": metrics["stop_reason"],
         "error": error,
         "llm_totals": metrics["llm_totals"],
         "ragflow_calls": metrics["tools"]["ragflow_calls"],
+        "snapshot_calls": metrics["tools"]["snapshot_calls"],
         "json_valid": validation["json_valid"],
         "attempt_dir": str(directory),
     }

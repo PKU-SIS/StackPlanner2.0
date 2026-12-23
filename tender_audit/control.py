@@ -6,6 +6,35 @@ from contextvars import ContextVar
 RETRIEVAL_GENERATION = ContextVar("tender_retrieval_generation", default=None)
 
 
+READ_SCOPE = ContextVar("tender_read_scope", default=None)
+
+
+class EvidenceReads:
+    """Only omitted sources are readable, once per delegation including parallel calls."""
+
+    def __init__(self, omitted=()):
+        self.omitted = frozenset(omitted)
+        self.read = set()
+        self.lock = threading.Lock()
+        self.rejected_rounds = set()
+
+    def available(self):
+        with self.lock:
+            return bool(self.omitted - self.read) and len(self.rejected_rounds) < 2
+
+    def claim(self, source_id, generation):
+        with self.lock:
+            if source_id not in self.omitted:
+                reason = "already_inlined"
+            elif source_id in self.read:
+                reason = "already_read"
+            else:
+                self.read.add(source_id)
+                return None
+            self.rejected_rounds.add(generation)
+            return reason
+
+
 class ModelGenerationLimit(RuntimeError):
     """No provider call is made after the case-local Researcher limit."""
 
@@ -21,6 +50,10 @@ class ResearchControl:
         )
         self.low_yield_at = None
         self.calls = 0
+        self.failed_queries = set()
+        self.reuse = {}
+        self.action_start = 0
+        self.last_action_id = None
         self.generations = {}
         self.gap_rounds = {}
         self.gap_sources = {}
@@ -32,6 +65,9 @@ class ResearchControl:
                 raise ModelGenerationLimit(
                     "Researcher model-request budget exhausted; no additional model call or retrieval is allowed"
                 )
+            if action_id != self.last_action_id:
+                self.last_action_id = action_id
+                self.action_start = len(self.generations)
             key = f"{action_id}:{len(self.generations) + 1}"
             self.generations[key] = {
                 "calls": 0,
@@ -42,6 +78,11 @@ class ResearchControl:
                 == self.max_model_generations,
             }
             return key
+
+    def record_reuse(self, generation):
+        with self.lock:
+            if generation in self.generations:
+                self.reuse[generation] = self.reuse.get(generation, 0) + 1
 
     def reserve(self, generation, gap=None):
         with self.lock:
@@ -58,6 +99,7 @@ class ResearchControl:
                 rounds = self.gap_rounds.setdefault(gap, [])
                 if rounds and rounds[0] != generation:
                     if len(rounds) >= 2:
+                        self.record_reuse(generation)
                         return {
                             "status": "gap_followup_used",
                             "gap": gap,
@@ -80,8 +122,22 @@ class ResearchControl:
             for key in ("raw_hits", "new_sources"):
                 row[key] += novelty.get(key, 0)
 
+    def record_search(self, query, success):
+        with self.lock:
+            if success:
+                self.failed_queries.discard(query)
+            else:
+                self.failed_queries.add(query)
+
     def guidance(self):
         with self.lock:
+            # Skip the in-progress generation at request projection. Only count
+            # consecutive duplicate-only rounds in this specific delegation.
+            rounds = [
+                not row["calls"]
+                for k, row in list(self.generations.items())[self.action_start :]
+                if row["calls"] or k in self.reuse
+            ]
             finished = [
                 v
                 for v in self.generations.values()
@@ -101,7 +157,10 @@ class ResearchControl:
                 self.low_yield_at is not None and len(finished) > self.low_yield_at
             )
             return {
-                "close_after_followup": bool(followup_done and low),
+                "close_after_followup": bool(
+                    (followup_done and low) or rounds[-2:] == [True, True]
+                )
+                and not self.failed_queries,
                 "gaps": {key: len(rounds) for key, rounds in self.gap_rounds.items()},
                 "calls_used": self.calls,
                 "soft_limit": self.soft_limit,

@@ -125,6 +125,16 @@ class AuditTrace(BaseCallbackHandler):
                 "model": (metadata or {}).get("ls_model_name"),
                 "parameters": self.safe(kwargs.get("invocation_params", {})),
             }
+            from tender_audit.worker import save
+
+            save(
+                self.directory / "live-stage.json",
+                {
+                    "stage": self.pending[rid]["agent"],
+                    "call_id": rid,
+                    "started_at": self.pending[rid]["started_at"],
+                },
+            )
             self.append(
                 "model_requests.jsonl",
                 {k: v for k, v in self.pending[rid].items() if k != "started_perf"},
@@ -319,6 +329,14 @@ class AuditTrace(BaseCallbackHandler):
         rag = [r for r in self.tool_records if r.get("tool") == "local_search_tool"]
         count = sum(r.get("chunk_count", 0) for r in rag)
         unique = len({chunk_id for r in rag for chunk_id in r.get("chunk_ids", [])})
+        snapshot = [
+            r for r in rag if r.get("url", "").startswith("https://snapshot.invalid/")
+        ]
+        rag = [
+            r
+            for r in rag
+            if not r.get("url", "").startswith("https://snapshot.invalid/")
+        ]
         return {
             "duration_seconds": duration_seconds,
             "token_usage_complete": complete,
@@ -327,6 +345,11 @@ class AuditTrace(BaseCallbackHandler):
             "agents": agents,
             "llm_totals": totals,
             "tools": {
+                "snapshot_calls": len(snapshot),
+                "snapshot_failed_calls": sum(
+                    r["status"] != "completed" for r in snapshot
+                ),
+                "snapshot_duration_ms": sum(r["duration_ms"] for r in snapshot),
                 "ragflow_calls": len(rag),
                 "ragflow_failed_calls": sum(r["status"] != "completed" for r in rag),
                 "ragflow_duration_ms": sum(r["duration_ms"] for r in rag),

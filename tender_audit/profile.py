@@ -1,6 +1,9 @@
 """Explicit tender-only profile. No global registry, model or prompt patching."""
 
 import json
+import re
+import time
+from tender_audit.delivery import handle_result
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Literal
@@ -15,7 +18,7 @@ from deerflow.sp.extensions import SPExecutionExtensions
 
 from tender_audit.delegation import project_delegation_messages
 from tender_audit import prompts
-from tender_audit.control import RETRIEVAL_GENERATION
+from tender_audit.control import RETRIEVAL_GENERATION, READ_SCOPE, EvidenceReads
 from tender_audit.evidence import project_sources
 
 
@@ -28,6 +31,7 @@ class RequestMiddleware(AgentMiddleware):
         self.profile, self.role, self.action_id = profile, role, action_id
         self.generation = None
         self.packet = None
+        omitted = []
         if role == "reporter" or (role == "researcher" and profile.ledger.snapshot()):
             refs = profile.research_refs.get(action_id, "")
             body, omitted, manifest = profile.ledger.packet(
@@ -57,11 +61,18 @@ class RequestMiddleware(AgentMiddleware):
                 },
             )
 
+        self.reads = EvidenceReads(omitted)
+
     def project(self, request):
         p = self.profile
-        messages, stats = project_sources(
-            request.messages, dataset_id=p.case.dataset_id
-        )
+        if p.deadline and time.monotonic() >= p.deadline:
+            raise TimeoutError("Audit deadline expired")
+        messages = request.messages
+        if p.snapshot_mode and self.role == "researcher":
+            from tender_audit.snapshot import compact_snapshot_messages
+
+            messages = compact_snapshot_messages(messages, p.case.dataset_id)
+        messages, stats = project_sources(messages, dataset_id=p.case.dataset_id)
         messages = list(messages)
         if self.role in {"researcher", "reporter"}:
             messages, projection = project_delegation_messages(
@@ -75,6 +86,17 @@ class RequestMiddleware(AgentMiddleware):
             messages.append(self.packet)
         tools = list(request.tools)
         if self.role == "central":
+            messages = [
+                m.model_copy(
+                    update={
+                        "content": prompts.ARTIFACT_ONLY,
+                        "name": "tender_artifact_delivery",
+                    }
+                )
+                if isinstance(m, HumanMessage) and m.name == "sp_text_delivery_protocol"
+                else m
+                for m in messages
+            ]
             # Intersect, never re-add tools removed by native acceptance/recovery.
             tools = [
                 t for t in tools if t.name in {"sp_delegate", "sp_think", "sp_finish"}
@@ -100,7 +122,16 @@ class RequestMiddleware(AgentMiddleware):
                     )
                 narrowed.append(tool)
             tools = narrowed
+            if p.constrained and any(t.name == "sp_delegate" for t in tools):
+                messages.append(
+                    HumanMessage(
+                        name="tender_short_action",
+                        content="仅发出必要的原生控制动作，不写说明。完整标书规则和格式已自动注入，每个委派字段只写一句话，禁止抄写规则。首次研究 task 可写「按原规则搜证比较」，expected_output 可写「紧凑研究交接」。报告 task 可写「按原规则与证据生成审核报告」，expected_output 可写「单个审核 JSON Artifact」。保留真实引用与必要的恢复反馈。",
+                    )
+                )
         elif self.role == "researcher":
+            if not self.reads.available():
+                tools = [t for t in tools if t.name != "read_evidence"]
             self.generation = p.control.begin_generation(self.action_id)
             guidance = p.control.guidance()
             messages.append(
@@ -131,8 +162,21 @@ class RequestMiddleware(AgentMiddleware):
                     **guidance,
                 },
             )
+            if p.constrained:
+                messages.append(
+                    HumanMessage(
+                        name="tender_compact_handoff",
+                        content="只输出工具调用或研究信封。不要写思考过程。正文用紧凑短句，合并同类依据，引用真实完整片段ID，summary 一句话。已补查的缺口不得重复搜索。",
+                    )
+                )
             if (
                 guidance["remaining"] == 0
+                or (
+                    p.deadline
+                    and p.deadline - time.monotonic() < p.reserve_seconds
+                    and p.control.calls >= 2
+                    and not p.control.failed_queries
+                )
                 or guidance["final_model_generation"]
                 or guidance["close_after_followup"]
             ):
@@ -145,6 +189,21 @@ class RequestMiddleware(AgentMiddleware):
                 )
         elif self.role == "reporter":
             tools = []
+            if p.constrained:
+                messages.append(
+                    HumanMessage(
+                        name="tender_compact_report",
+                        content="直接输出一个原生 JSON 信封。summary 一句话，artifact_content 是符合本案契约的对象。仅保留对应判断所需的短引，逐项覆盖，避免重复。",
+                    )
+                )
+            if p.unresolved:
+                messages.append(
+                    HumanMessage(
+                        name="audit_unresolved_items",
+                        content="业务待复核事项。逐项披露影响，needs_review=true，保留独立的已确认问题。"
+                        + json.dumps(p.unresolved, ensure_ascii=False),
+                    )
+                )
 
         # Count final messages, system, tool schemas and response reserve. This is
         # a conservative local admission estimate, not provider-billed tokens.
@@ -182,26 +241,80 @@ class RequestMiddleware(AgentMiddleware):
             raise AuditContextLimit(
                 f"{self.role}: complete request estimate {estimate} + output {p.output_reserve} + margin {p.safety_margin} exceeds local window {p.context_window}; no evidence truncated"
             )
-        return request.override(messages=messages, tools=tools)
+        opts = {}
+        if p.constrained and not tools and self.role in {"researcher", "reporter"}:
+            settings = dict(request.model_settings)
+            settings["extra_body"] = {
+                **settings.get("extra_body", {}),
+                "chat_template_kwargs": {"enable_thinking": False},
+                "response_format": {"type": "json_object"},
+            }
+            opts["model_settings"] = settings
+        return request.override(messages=messages, tools=tools, **opts)
+
+    def control_retry(self, request, response):
+        if self.role != "central":
+            return None
+        tools = {t.name for t in request.tools}
+        if tools == {"sp_finish"} and any(
+            m.name == "sp_report_finalization_required" for m in request.messages
+        ):
+            target = "sp_finish"
+        elif "sp_delegate" in tools and "sp_finish" not in tools:
+            target = "sp_delegate"
+        else:
+            return None
+        last = response.result[-1] if getattr(response, "result", None) else None
+        if (
+            not last
+            or getattr(last, "tool_calls", None)
+            or getattr(last, "invalid_tool_calls", None)
+        ):
+            return None
+        p = self.profile
+        if target in p.control_retries:
+            return None
+        p.control_retries.add(target)
+        p.trace.event("audit.control_retry", target=target)
+        return request.override(
+            messages=[
+                *request.messages,
+                HumanMessage(
+                    content="上次只有文字，未执行操作。现在仅调用 "
+                    + target
+                    + "。严格依照本轮原生指令填写参数，不输出正文。"
+                ),
+            ]
+        )
 
     def wrap_model_call(self, request, handler):
-        return handler(self.project(request))
+        req = self.project(request)
+        response = handler(req)
+        retry = self.control_retry(req, response)
+        return handler(retry) if retry else response
 
     async def awrap_model_call(self, request, handler):
-        return await handler(self.project(request))
+        req = self.project(request)
+        response = await handler(req)
+        retry = self.control_retry(req, response)
+        return await handler(retry) if retry else response
 
     def wrap_tool_call(self, request, handler):
         token = RETRIEVAL_GENERATION.set(self.generation)
+        reads = READ_SCOPE.set(self.reads)
         try:
             return handler(request)
         finally:
+            READ_SCOPE.reset(reads)
             RETRIEVAL_GENERATION.reset(token)
 
     async def awrap_tool_call(self, request, handler):
         token = RETRIEVAL_GENERATION.set(self.generation)
+        reads = READ_SCOPE.set(self.reads)
         try:
             return await handler(request)
         finally:
+            READ_SCOPE.reset(reads)
             RETRIEVAL_GENERATION.reset(token)
 
 
@@ -216,6 +329,15 @@ class AuditProfile:
             2048,
         )
         self.research_refs = {}
+        self.control_retries = set()
+        self.research_ready = False
+        self.unresolved = []
+        self.format_recovery = False
+        self.constrained = False
+        self.snapshot_mode = False
+        self.deadline = None
+        self.reserve_seconds = 300
+        self.attempts = {"researcher": 0, "reporter": 0}
         self.recover_capped_handoff = False
         self.encoding = tiktoken.get_encoding("cl100k_base")
         self.requirements = case.task_context() + "\n" + case.report_instructions()
@@ -223,6 +345,7 @@ class AuditProfile:
     def prepare_task(self, task):
         if task.subagent_type not in {"researcher", "reporter"}:
             raise ValueError("Tender profile only delegates researcher and reporter")
+        self.attempts[task.subagent_type] += 1
         task.context_refs["tender_audit_requirements"] = (
             self.case.task_context()
             if task.subagent_type == "researcher"
@@ -237,6 +360,12 @@ class AuditProfile:
             task.allowed_tools = ["local_search_tool"]
             if self.ledger.snapshot():
                 task.allowed_tools.append("read_evidence")
+                if self.format_recovery and not self.control.failed_queries:
+                    task.allowed_tools = ["read_evidence"]
+                    task.context_refs["tender_handoff_recovery"] = (
+                        "交接格式错误。仅复用本案账本返回一个合法研究信封，不写业务 JSON。字符串内引文使用中文引号。"
+                    )
+                    self.format_recovery = False
                 if self.recover_capped_handoff:
                     task.allowed_tools = ["read_evidence"]
                     task.context_refs["tender_handoff_recovery"] = (
@@ -258,6 +387,7 @@ class AuditProfile:
         )
 
     def prepare_result(self, task, result):
+        handle_result(self, task, result)
         # Keep native summary, body, status, gaps, acceptance and lineage. A
         # truncated structured preview is redundant with readable source data.
         if task.subagent_type == "researcher":
@@ -297,11 +427,43 @@ class _AuditPolicy:
     def __init__(self, profile):
         self.profile = profile
 
+    def report_required_literals(self, candidates):
+        # Only positive, explicit preservation instructions in the initial rule.
+        rule = self.profile.case.rule_content
+        return [
+            t
+            for t in candidates
+            if re.search(
+                r"(?:必须保留|原样保留|务必保留|不得遗漏|must retain)\s*[:：]?\s*[`‘“]?"
+                + re.escape(t)
+                + r"(?![A-Z0-9_-])",
+                rule,
+                re.I,
+            )
+        ]
+
+    def report_authoritative_text(self):
+        p = self.profile
+        return "\n".join(
+            [
+                p.case.task_context(),
+                *(item["chunk"]["content"] for item in p.ledger.snapshot()),
+            ]
+        )
+
     def before_delegate(self, action, context):
         if action.metadata.get("target_agent_inferred"):
             return "委派必须显式传 target_agent：搜证选 researcher，最终报告选 reporter。请重新发出原生委派。"
         if action.target_agent not in {"researcher", "reporter"}:
             return "本任务只委派 researcher 搜证与 reporter 交付；保留原生验收和恢复。"
+        if action.target_agent == "reporter" and self.profile.control.failed_queries:
+            return "仍有真实检索失败，不能交付。先解决来源访问问题。"
+        if (
+            action.target_agent == "researcher"
+            and self.profile.research_ready
+            and self.profile.unresolved
+        ):
+            return "已完成材料范围内的研究。请委派 reporter 披露待复核事项，不对相同缺件重复搜索。"
         if action.target_agent == "researcher":
             # The native handler derives its acceptance list from both fields.
             # The full rule is attached separately on every delegation.
@@ -331,6 +493,10 @@ class _AuditPolicy:
         return None
 
     def delegation_stage(self, target, metadata):
+        # A tender price comparison is still evidence research. Use the
+        # native scoped stage before generic calculation heuristics run.
+        if target == "researcher" and not metadata.get("target_agent_inferred"):
+            return "research"
         return None
 
     def is_document_review(self, task):

@@ -47,7 +47,7 @@ class AuditCase:
 3. 只能使用绑定的这一个标书知识库，禁止网络搜索，禁止引用外部资料。
 4. 不得因为只检索到一处规定就轻率判定一致；证据不足时标记 needs_review=true。
 5. 对不一致结论给出至少两处可相互比较的原文；单处内部合计错误可给出包含各分项的一处完整证据。
-6. pass=false 表示发现不满足审核规则的问题；pass=true 表示已有充分证据确认通过。"""
+6. pass=false 表示发现不满足审核规则的问题；pass=true 且 needs_review=false 表示已确认通过。仅有未决事项且无已确认违规时使用 pass=true、needs_review=true，表示待复核，不能称审核通过。"""
 
     def user_input(self) -> str:
         return f"""请使用现有 StackPlanner 多智能体流程完成一次招标文件审核。

@@ -43,6 +43,21 @@ def project_sources(messages, *, dataset_id: str):
             value = json.loads(message.content)
         except (ValueError, TypeError):
             return messages, stats
+        # Budget notices are tool results without chunks. Keep them verbatim
+        # without disabling lossless sharing of all earlier retrievals.
+        if (
+            isinstance(value, dict)
+            and "chunks" not in value
+            and value.get("status")
+            in (
+                "gap_followup_used",
+                "retrieval_budget_exhausted",
+                "retrieval_failed",
+                "missing_gap",
+                "invalid_query",
+            )
+        ):
+            continue
         if (
             not isinstance(value, dict)
             or "audit_shared_sources" in value

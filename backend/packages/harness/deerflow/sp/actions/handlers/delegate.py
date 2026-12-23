@@ -379,6 +379,10 @@ def _required_report_literal_tokens(
     )
     request_text = re.sub(r"https?://[^\s<>]+", "", request_text)
     tokens = list(dict.fromkeys(_REPORT_LITERAL_TOKEN_PATTERN.findall(request_text)))
+    # Only an explicitly bound host can narrow inferred literals to original instructions.
+    select = getattr(active_run_policy.get(), "report_required_literals", None)
+    if select is not None:
+        return select(list(dict.fromkeys([*tokens, *_REPORT_REFERENCE_TOKEN_PATTERN.findall(request_text)])))
     bare_reference_tokens = _REPORT_REFERENCE_TOKEN_PATTERN.findall(request_text)
     bare_preservation_request = bool(
         bare_reference_tokens
@@ -1479,7 +1483,12 @@ def _report_literal_provenance_gaps(
     # may authorize identifiers without requiring every one in the final report.
     token_text = re.sub(r"https?://[^\s<>]+", "", output)
     allowed = set(required_tokens) | set(_REPORT_REFERENCE_TOKEN_PATTERN.findall(re.sub(r"https?://[^\s<>]+", "", source_text)))
-    introduced = [token for token in _REPORT_REFERENCE_TOKEN_PATTERN.findall(token_text) if token not in allowed] if required_tokens else []
+    sources = getattr(active_run_policy.get(), "report_authoritative_text", None)
+    if sources is not None:
+        authoritative = sources()
+        introduced = [token for token in _REPORT_REFERENCE_TOKEN_PATTERN.findall(token_text) if token not in required_tokens and token not in authoritative]
+    else:
+        introduced = [token for token in _REPORT_REFERENCE_TOKEN_PATTERN.findall(token_text) if token not in allowed] if required_tokens else []
     precedence_gaps: list[str] = []
     for line in output.splitlines():
         if "|" not in line or not _SUPERSEDED_REFERENCE_PATTERN.search(line):

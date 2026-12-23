@@ -7,7 +7,7 @@ import json
 from langchain_core.tools import StructuredTool
 
 from tender_audit.ragflow import RagClient
-from tender_audit.control import RETRIEVAL_GENERATION
+from tender_audit.control import RETRIEVAL_GENERATION, READ_SCOPE
 
 
 class RagTool(RagClient):
@@ -36,6 +36,7 @@ class RagTool(RagClient):
         key = (self.dataset, query)
         if key in self.cache or key in self.inflight:
             self.cache_hits += 1
+            self.control.record_reuse(generation or RETRIEVAL_GENERATION.get())
             self.trace.event("audit.cache_hit", query=query, dataset_id=self.dataset)
             value = self.cache.get(key)
             if value is None:
@@ -75,6 +76,7 @@ class RagTool(RagClient):
                         "error_type": type(exc).__name__,
                         "message": str(exc),
                     }
+            self.control.record_search(query, "chunks" in value)
             if "chunks" in value:
                 source_ids = [str(c["id"]) for c in value["chunks"]]
                 novelty = self.ledger.add(value["chunks"], query=query)
@@ -92,7 +94,9 @@ class RagTool(RagClient):
         return {
             "tool_requests": self.tool_requests,
             "gap_denials": self.gap_denials,
-            "http_attempts": self.http_attempts,
+            "http_attempts": 0
+            if self.url.startswith("https://snapshot.invalid/")
+            else self.http_attempts,
             "cache_hits": self.cache_hits,
             "budget_denials": self.budget_denials,
             "query_batches": sum(
@@ -117,7 +121,21 @@ def configure(trace, rag):
     )
 
     async def read(chunk_id: str) -> str:
-        """Read all saved versions of this exact chunk ID in the current case; no HTTP."""
+        """Read an omitted ID from this delegation's evidence packet once. Use the original chunk ID, never a shared index."""
+        scope = READ_SCOPE.get()
+        if scope is not None:
+            denied = scope.claim(chunk_id, RETRIEVAL_GENERATION.get())
+            if denied:
+                trace.event(
+                    "audit.ledger_read_denied", chunk_id=chunk_id, reason=denied
+                )
+                return json.dumps(
+                    {
+                        "status": denied,
+                        "message": "仅可回读未内联清单中的真实 ID 一次。使用已有原文交接，找不到的来源不得据此推定已核实。",
+                    },
+                    ensure_ascii=False,
+                )
         rows = rag.ledger.read_source(chunk_id)
         trace.event("audit.ledger_read", chunk_id=chunk_id, versions=len(rows))
         return json.dumps(
