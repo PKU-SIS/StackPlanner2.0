@@ -286,8 +286,11 @@ def navigation(rows, evidence, root, rid, limit=38000):
                 score[level] += 1
                 if level in ("A", "B", "C") and len(key_examples[fam]) < 5:
                     key_examples[fam].append(line.split()[0])
+    bounds = {p: len(rows[int(p.split(".")[0])].get("examples") or [None]) - 1 for items in key_examples.values() for p in items}
     return {
         "first_review_locations": dict(key_examples),
+        "last_example_offset_by_location": bounds,
+        "addressing": {"findings": "offset=组号，example_offset=组内号，照抄摘录开头的两个十进制整数，点号是分隔符，不是小数点。", "priority_passages": "仅传 offset=独立段落序号、limit=1，省略 example_offset。"},
         "review_focus": dict(view),
         "distinct_preview_targets": len(picks),
         "shown": sum(score.values()),
@@ -317,11 +320,11 @@ def lookup(root, run_id, collection, offset, example_offset):
         raise ValueError("Not a current focused run")
     rows = read_result(root, "findings", offset, 1)["items"]
     if not rows:
-        raise ValueError("Unknown group")
+        raise ValueError(f"Unknown group {offset}; use collection=findings with offset in 0..{summary['collections']['findings']['count'] - 1}, or read the overview if empty")
     g = rows[0]
     items = g.get("examples") or [g]
     if example_offset >= len(items):
-        raise ValueError("Unknown example")
+        raise ValueError(f"Unknown example {example_offset}; group {offset} has {len(items)} examples. Valid example_offset=0..{len(items) - 1}. Use the exact pair shown in first_review_locations.")
     item = items[example_offset]
     refs = set(item.get("evidence_refs", []))
     found = []

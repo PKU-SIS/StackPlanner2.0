@@ -74,7 +74,7 @@ def main():
         for key in ["model_calls", "input_tokens", "output_tokens", "total_tokens", "business_tool_calls", "duration_seconds"]:
             totals[key] += row[key]
         report = source.read_text()
-        evidence_ids = set(re.findall(r"\bE\d{6}\b", report))
+        evidence_ids = set(re.findall(r"\bE\d{6,}\b", report))
         known_ids = set()
         for run_id in metrics["code_tool_run_ids"]:
             for evidence_file in (directory / "runtime").rglob(run_id + "/evidence.jsonl"):

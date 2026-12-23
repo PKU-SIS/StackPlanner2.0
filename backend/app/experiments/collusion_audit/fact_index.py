@@ -17,16 +17,39 @@ def ranges(values):
     return result
 
 
-def pair_sources(packet, offset):
+def select_image_endpoints(rows, requested):
+    """Resolve two actual endpoints, never promote a subset to full-group coverage."""
+    if len(rows) < 2:
+        raise ValueError("Need two image endpoints; inspect individual pages with view_image")
+    if requested is not None:
+        if len(requested) != 2 or any(type(i) is not int or not 0 <= i < len(rows) for i in requested) or requested[0] == requested[1]:
+            raise ValueError(f"Select two distinct endpoint_indices in 0..{len(rows) - 1}")
+        return requested
+    for field in ("bidder", "document_id"):
+        first = rows[0].get(field)
+        other = next((i for i, v in enumerate(rows) if first and v.get(field) and first != v[field]), None)
+        if other is not None:
+            return [0, other]
+    return [0, 1]
+
+
+def image_group_sources(packet, offset):
     collections = unpack_complete_result(packet)["collections"]
     findings = collections.get("findings", [])
     if type(offset) is not int or not 0 <= offset < len(findings):
         raise ValueError("Candidate offset is outside current calculation")
     refs = findings[offset].get("evidence_refs", [])
     by_id = {row["evidence_id"]: row for row in collections.get("evidence", [])}
-    if len(refs) != 2 or any(ref not in by_id for ref in refs):
+    if any(ref not in by_id for ref in refs):
         raise ValueError("Candidate must have exactly two current evidence endpoints")
     return [by_id[ref] for ref in refs]
+
+
+def pair_sources(packet, offset):
+    endpoints = image_group_sources(packet, offset)
+    if len(endpoints) != 2:
+        raise ValueError("Candidate must have exactly two current evidence endpoints")
+    return endpoints
 
 
 def build_fact_index(packet):
@@ -166,8 +189,8 @@ def build_fact_index(packet):
                     if key in row
                 }
             )
-        if rid == "M06" and len(refs) == 2:
-            navigation["pair"] = [
+        if rid == "M06" and len(refs) >= 2:
+            navigation["pair" if len(refs) == 2 else "group_sources"] = [
                 {
                     key: evidence[ref].get(key)
                     for key in [
@@ -239,7 +262,7 @@ def build_fact_index(packet):
                 pair_counts[" ↔ ".join(sorted(str(p.get("bidder") or p["document_id"]) for p in row["pair"]))] += 1
         candidate_pages = defaultdict(set)
         for row in findings:
-            for endpoint in row.get("pair", []):
+            for endpoint in row.get("pair", row.get("group_sources", [])):
                 candidate_pages[endpoint["document_id"]].add(endpoint["page"])
         index["image_comparison"] = {
             "distance_counts": dict(Counter(str(r["dhash_distance"]) for r in cols.get("findings", []) if "dhash_distance" in r)),
@@ -251,7 +274,7 @@ def build_fact_index(packet):
                 range(len(findings)),
                 key=lambda i: (findings[i].get("dhash_distance", -1), i),
             ),
-            "note": "Distances are candidate-filter metrics, not risk probabilities. Each candidate is an image pair, not one displayed image.",
+            "note": "Distances are candidate-filter metrics, not risk probabilities. Pair counts cover two-endpoint candidates only. Page totals include multi-source groups. Viewing a subset does not establish a verdict.",
         }
     if rid in {"M10", "M13", "M14", "M15"}:
         index["records"] = cols.get("records", [])

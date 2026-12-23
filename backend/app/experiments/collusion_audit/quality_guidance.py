@@ -351,9 +351,10 @@ def focus_guidance(rule_id):
     if os.getenv("COLLUSION_TEXT_FOCUS") != "1" or rule_id not in {"M01", "M02", "M07"}:
         return ""
     return (
+        "查询 priority_passages 仅用 offset 和 limit，不传 example_offset。"
         "【文本线索复核】先按当前规则查看 result_navigation.first_review_locations 指向的优先样例，再从 revie"
-        "w_focus 按需展开。核查同义替换的副作用、共同保留的低频文本及独立的单侧错误。每个组由多个观察组成，不能把同组内不同句子当作同一件事。使用 a"
-        "udit_read_result 的 offset 和 example_offset 取该条各端原文和位置。片段、次数、低频词均不是风险。核实同一标"
+        "w_focus 按需展开。核查同义替换的副作用、共同保留的低频文本及独立的单侧错误。每个组由多个观察组成，不能把同组内不同句子当作同一件事。仅查询 findings 时使用 "
+        "audit_read_result 的 offset 和 example_offset 取该条各端原文和位置。片段、次数、低频词均不是风险。核实同一标"
         "的、同一条款、主体身份、公共来源和各端原图。保留未解释的局部差异。区分本次方案、证书、既往合同、采购人和本次竞标人。material_hint 只是"
         "提示，查封面、合同甲乙方和前后文确认。交接时随每项保留材料归属、双方原句及页码，说明局限。历史合同普通措辞不能与本次响应混比。模板需同一用途与条款，"
         "不能仅凭相似字样认定已解释。已排除的原文照录和核实的普通填空只计数，不必逐条查询。必要时查看 secondary_text 或原件，未核不宣称排除。"
@@ -416,3 +417,13 @@ CURRENT_PARTY_GUIDANCE = """
 【当前项目主体角色】current_project_parties来自当前招标前部明确的采购人/代理机构字段及清洁清单，不是历史客户或模型判断。先核实体角色与别名，再说“他方/跨项目”：当前采购人名称出现在投标方案中本身正常，把“采购人”展开为其真实名称不自动是错误；若插入位置造成句法或履约主体异常，单独说明具体不通顺或义务错位，不把正确机构名称本身误称成其他项目。某个外部名称残留不能把同段所有机构名一并定为他方；未列出的名称仍须核来源，不能自动定为历史项目或无风险。
 【重复字序与词语角色】代码same_error_on_both_sides等旧字段仍只是同一文字模式的检测观测，不是已经证明两端存在语言错误。小标题+正文首词、动词+以同根动词命名的单据可合法重复（例如“登记登记簿”“核对核对单”）；须按原图版面、词法成分与真实句读说明为什么不成立，不能只因双端同字且无标点就叫共同错字。真正两端同位漏字/错字仍保留，不用公版来源未知作自动排除。
 """
+
+
+def guide(text, profile):
+    name = "audit_" + profile.rule_id.lower()
+    text = text.replace("audit_mXX", name)
+    if profile.rule_id != "M01" or focus_guidance(profile.rule_id) or not profile.rule_level_review:
+        text = "\n".join(line for line in text.split("\n") if "audit_m01_index" not in line)
+    elif "audit_m01_index" in text:
+        text += "\n计算仅调用 audit_m01。audit_m01_index 是计算成功后的查询工具，不能启动计算。"
+    return text

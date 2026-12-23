@@ -1,6 +1,24 @@
 """Classify failed deliveries without publishing raw exceptions or model text."""
 
 import json
+import re
+
+from .request_budget import over_limit
+
+
+def diagnostics(records):
+    errors = []
+    for row in records:
+        detail = str(row.get("error") or "")
+        if not over_limit(detail):
+            continue
+        tokens = re.search(r"contains ([\d,]+) input tokens", detail, re.I)
+        entry = {"role": row.get("agent"), "input_tokens": int(tokens[1].replace(",", "")) if tokens else None}
+        lower = re.search(r"contains at least ([\d,]+) input tokens", detail, re.I)
+        if lower and not tokens:
+            entry["input_tokens_lower_bound"] = int(lower[1].replace(",", ""))
+        errors.append(entry)
+    return {"context_errors": len(errors), "first_context_error": errors[0]} if errors else {}
 
 
 def _last_report_event(path):
@@ -30,6 +48,10 @@ def diagnose(record, state, *, no_action=False, events=None):
     if record.get("delivery_error"):
         return reason("publication_failed", "正式交付文件、状态或文件摘要校验失败")
     error = str(record.get("error") or "")
+    if record.get("catalog_error") or "Evidence catalog" in error:
+        return reason("evidence_catalog", "报告准备阶段的证据编号或目录容量校验失败")
+    if record.get("first_context_error") or over_limit(error):
+        return reason("context_length", "模型输入超出上下文上限，详见 first_context_error 和模型调用记录")
     if "Timeout" in error or "timed out" in error:
         return reason("timeout", "请求或审核任务超时，请查看最后一次调用记录")
     if "Worker exited" in error:

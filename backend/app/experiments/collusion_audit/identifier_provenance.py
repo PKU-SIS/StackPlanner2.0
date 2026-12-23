@@ -47,13 +47,73 @@ def source_reference_tokens(tool, result, arguments):
     return tuple(sorted({token for text in _strings(facts) for token in _REPORT_REFERENCE_TOKEN_PATTERN.findall(text) if len(token) <= 256}))
 
 
+def _decimal_upper_bound(digits):
+    """Match positive fixed-width ASCII values <= digits, including left padding."""
+    options = [digits]
+    for i, digit in enumerate(digits):
+        if digit != "0":
+            options.append(digits[:i] + f"[0-{int(digit) - 1}]" + "[0-9]" * (len(digits) - 1 - i))
+    return "(?:" + "|".join(options) + ")"
+
+
+def _large_catalog(unique):
+    # Native validation rejects matched tokens absent from the catalog. For a
+    # verified dense 1..N run match only invalid spellings and out-of-range IDs.
+    # Never infer permission for a gap from a min/max pair.
+    if any(int(value[1:]) > len(unique) or value == "E000000" for value in unique):
+        raise ValueError("Evidence catalogs exceed native capacity with sparse IDs")
+    digits = f"{len(unique):06d}"
+    options = ["(?!000000)" + (_decimal_upper_bound(digits) if len(digits) == 6 else "[0-9]{6}")]
+    for width in range(7, len(digits) + 1):
+        options.append("(?!0)" + (_decimal_upper_bound(digits) if width == len(digits) else f"[0-9]{{{width}}}"))
+    end = r"(?![A-Za-z0-9_])"
+    pattern = r"(?<![A-Za-z0-9_])E(?!(?:" + "|".join(options) + ")" + end + r")\d{6,}" + end
+    if len(pattern) > 512:
+        raise ValueError("Evidence catalog exceeds native pattern size")
+    return ((pattern, ()),)
+
+
+def _partition_long(unique, left, right):
+    # The suffix, unlike leading zeros, stays well distributed for sequential IDs.
+    buckets = {f"{i:02d}": [] for i in range(100)}
+    for token in unique:
+        buckets[token[-2:]].append(token)
+    groups = []
+    suffixes, values = [], []
+    for suffix, bucket in buckets.items():
+        if len(bucket) > 20000:
+            return _large_catalog(unique)
+        if len(values) + len(bucket) > 20000:
+            groups.append((suffixes, tuple(values)))
+            suffixes, values = [], []
+        suffixes.append(suffix)
+        values.extend(bucket)
+    groups.append((suffixes, tuple(values)))
+    if len(groups) > 29:
+        return _large_catalog(unique)
+    out = []
+    for i, (suffixes, values) in enumerate(groups):
+        digits = "[0-9]{4,}(?:" + "|".join(suffixes) + ")"
+        if i == 0:
+            digits = "(?:" + digits + r"|(?![0-9]{6,}" + right + r")\d{6,})"
+        out.append((left + digits + right, values))
+    return tuple(out)
+
+
 def evidence_reference_catalogs(values):
     """Partition large exact allowlists into disjoint native-bounded catalogs."""
     unique = tuple(dict.fromkeys(values))
-    if any(not isinstance(value, str) or not re.fullmatch(r"E[0-9]{6}", value) for value in unique):
+    if any(not isinstance(value, str) or not re.fullmatch(r"E(?:[0-9]{6}|[1-9][0-9]{6,})", value) for value in unique):
         raise ValueError("Evidence catalogs require canonical observed E IDs")
     boundary_left = r"(?<![A-Za-z0-9_])E"
     boundary_right = r"(?![A-Za-z0-9_])"
+    if len(unique) > 29 * 20000:
+        return _large_catalog(unique)
+    if any(len(v) > 7 for v in unique):
+        if len(unique) <= 20000:
+            return ((boundary_left + r"\d{6,}" + boundary_right, unique),)
+        # Partition mixed widths by suffix.
+        return _partition_long(unique, boundary_left, boundary_right)
     if len(unique) <= 20000:
         return ((boundary_left + r"\d{6}" + boundary_right, unique),)
     buckets = {f"{prefix:02d}": [] for prefix in range(100)}
@@ -78,5 +138,5 @@ def evidence_reference_catalogs(values):
         pattern = boundary_left + "(?:" + alternatives + r")\d{4}" + boundary_right
         catalogs.append((pattern, allowed))
     if len(catalogs) > 29:
-        raise ValueError("Evidence catalogs exceed native32 catalogs with3 other identifier domains; no IDs were truncated")
+        return _large_catalog(unique)
     return tuple(catalogs)

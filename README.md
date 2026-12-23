@@ -1299,11 +1299,15 @@ codes, holder names alone, and unpositioned OCR cannot establish a page pair.
 
 围串标本机HTML兼容模式：Reporter对已持久化的超大初始语义候选数组使用带实际来源的撰写视图，保留阶段取证、词级异常、报价、反证和局限；取证角色仍可读取完整候选。既有文本池按原值比较以复用相同工具事实；replacement_contexts的二级examples与既有全量文件延迟读取保持一致，报价示例不删。原始结果不变，不作风险判断、不修复JSON、不改变原生角色调度。
 
-### 围串标文本审核可选模式
+### 围串标文本审核模式与覆盖记录
 
-在独立审核进程设置 `COLLUSION_TEXT_FOCUS=1`，使用通用质量模式、逐规则结果交付、原件及带版本的解析文本。M01、M02、M07 在没有自定义规则参数时共享文本计算，M02、M07 再共享表格及结构检测。默认关闭。不要在仍有队列或旧计算进程的工作目录里热更新工具。
+M11 按原始 PDF 返回字体流、描述符、生成信息和文件覆盖统计。参见[第五批复测说明](docs/COLLUSION_RETEST.md)。
+
+标准入口 `collusion_audit/run_audit.py run` 默认请求 `COLLUSION_TEXT_FOCUS=1`，可用 `0` 关闭。直接启动独立工作进程时需显式设置。需使用通用质量模式、逐规则结果交付、原件及带版本的解析文本。M01、M02、M07 在没有自定义规则参数时共享文本计算，M02、M07 再共享表格及结构检测。请核对每条规则统计中的 `actual_calculation_engines` 和 `actual_code_result_delivery`，确认实际生效的模式。不要在仍有队列或旧计算进程的工作目录里热更新工具。
 
 工具返回的 `result_navigation.first_review_locations` 按类别列出阅读起点，`review_focus` 是有上限的短摘录。序号为从零开始的组号和组内号。通过 `audit_read_result(run_id, collection="findings", offset=组号, example_offset=组内号)` 查看对应原文。低优先记录可查 `secondary_text`，与公共来源相同且未发现冲突的普通文字仅留排除统计。召回和排序有局限，工具不直接判断风险。
+
+独立段落 `priority_passages` 只用 `offset` 和 `limit` 查询。请区分导航和实际返回的证据，不能把阅读次数当成判断进度。查看图片组中的两张图只代表本次展示范围。具体用法见[交接手册](docs/COLLUSION_HANDOFF.md)。
 
 ### 围串标专项复核
 

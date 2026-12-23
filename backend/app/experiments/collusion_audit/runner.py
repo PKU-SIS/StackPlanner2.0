@@ -343,6 +343,10 @@ async def run_rule_task(
             }
         ),
     )
+    from .request_budget import CURRENT_BUDGET, PayloadBudget
+
+    budget = PayloadBudget(trace) if quality_controls else None
+    token = CURRENT_BUDGET.set(budget)
     state, error, iterator = {}, None, None
     try:
         graph = make_sp_agent(run_config, app_config=config, extensions=extensions)
@@ -373,6 +377,7 @@ async def run_rule_task(
         error = trace.safe(type(exc).__name__ + ": " + str(exc))
         trace.event("collusion.failed", error=error)
     finally:
+        CURRENT_BUDGET.reset(token)
         abort.set()
         if iterator is not None:
             try:
@@ -440,12 +445,16 @@ async def run_rule_task(
             if rule_level_review
             else None,
             "calculation_cache": [r.get("cache") for r in profile.adapters.runs],
+            "actual_calculation_engines": [r.get("metrics", {}).get("engine") for r in profile.adapters.runs],
             "actual_code_result_delivery": [r.get("code_result_delivery") for r in profile.adapters.runs],
         }
     )
-    if not valid:
-        from .failures import diagnose
+    from .failures import diagnose, diagnostics
 
+    metrics.update(diagnostics(trace.model_records))
+    metrics["estimated_context_pressure_events"] = budget.pressure_events if budget else 0
+    metrics["catalog_error"] = profile.catalog_error
+    if not valid:
         metrics.update(diagnose(metrics, state, no_action=getattr(getattr(profile, "control_retry", None), "exhausted", False), events=directory / "events.jsonl"))
         metrics["error"] = metrics["error"] or metrics["failure_reason"]
         trace.event("collusion.delivery_failed", code=metrics["failure_code"], reason=metrics["failure_reason"])
@@ -462,6 +471,21 @@ def worker(args):
     directory = Path(args.worker_directory).resolve()
     directory.mkdir(parents=True, exist_ok=False)
     setup_env(directory, args.env_file)
+    # This entry point owns one worker process per rule, including child computations.
+    if args.rule[0] in {"M01", "M02", "M07"}:
+        requested = os.environ.get("COLLUSION_TEXT_FOCUS") == "1"
+        reason = None
+        if not requested:
+            reason = "disabled"
+        elif not (args.quality_controls and args.rule_level_review and args.general_quality and args.knowledge_root):
+            reason = "structured_quality_inputs_required"
+        elif json.loads((Path(args.project or HOME / "project_complete") / "manifest.json").read_text()).get("parameters"):
+            reason = "custom_parameters"
+        if reason:
+            os.environ["COLLUSION_TEXT_FOCUS"] = "0"
+        mode = {"rule": args.rule[0], "requested": requested, "eligible": not reason, "fallback": reason}
+        write(directory / "text-mode.json", mode)
+        print("Text focus:", mode, flush=True)
     from app.experiments.tender_audit.runner import request_deadline_environment
     from app.experiments.tender_audit.timing import timeout_multiplier_environment
 

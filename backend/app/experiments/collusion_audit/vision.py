@@ -231,24 +231,31 @@ class AuditImageRequestMiddleware(AgentMiddleware):
 
 
 def build_pair_view_tool(adapter):
-    @tool("view_image_pair", description="按当前M06代码候选offset同时查看两端原图，工具自动使用真实证据ID/文档/物理页/image_name。一个候选是一对图；无需手工拼接位置。run_id必须是真实audit_run_id。")
-    async def view_image_pair(run_id: str, candidate_offset: int, tool_call_id: Annotated[str, InjectedToolCallId]) -> Command:
-        from .fact_index import pair_sources
+    @tool("view_image_pair", description=("按真实run_id和candidate_offset查看两端原图。多端组默认取代表性两端，可传endpoint_indices=[0,2]指定该组两个不同的零基端点。两端不代表整组。"))
+    async def view_image_pair(run_id: str, candidate_offset: int, tool_call_id: Annotated[str, InjectedToolCallId], endpoint_indices: list[int] | None = None) -> Command:
+        from .fact_index import image_group_sources, select_image_endpoints
         from .full_results import pack_complete_result
 
         started = time.monotonic()
         arguments = {"run_id": run_id, "candidate_offset": candidate_offset}
+        if endpoint_indices is not None:
+            arguments["endpoint_indices"] = endpoint_indices
         adapter.trace.event("tool.started", tool="view_image_pair", tool_call_id=tool_call_id, arguments=arguments)
 
         def render():
             if adapter.rule_id != "M06":
                 raise ValueError("Pair viewing is available only for the current image rule")
-            endpoints = pair_sources(pack_complete_result(adapter.result_root(run_id)), candidate_offset)
-            return [(endpoint, *render_original(adapter, endpoint["document_id"], endpoint["page"], endpoint.get("image_name", ""))) for endpoint in endpoints]
+            group = image_group_sources(pack_complete_result(adapter.result_root(run_id)), candidate_offset)
+            indices = select_image_endpoints(group, endpoint_indices)
+            endpoints = [group[i] for i in indices]
+            return len(group), indices, [(endpoint, *render_original(adapter, endpoint["document_id"], endpoint["page"], endpoint.get("image_name", ""))) for endpoint in endpoints]
 
         try:
-            images = await asyncio.to_thread(adapter.guarded, render)
+            size, indices, images = await asyncio.to_thread(adapter.guarded, render)
             receipt = {"status": "ok", "audit_run_id": run_id, "candidate_offset": candidate_offset, "endpoints": [{**metadata, "evidence_id": endpoint["evidence_id"]} for endpoint, metadata, _ in images]}
+            receipt.update(group_size=size, endpoint_indices=indices, subset=size > 2)
+            if size > 2:
+                receipt["note"] = "仅呈现所选两端，其余端点未由本次调用核验。按需切换 endpoint_indices 继续。"
             with adapter._cache_lock:
                 for _, metadata, _ in images:
                     adapter.register_rendered_image(metadata)

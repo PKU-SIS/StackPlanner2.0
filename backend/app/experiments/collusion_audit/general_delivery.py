@@ -163,6 +163,23 @@ def materialize(root, virtual_root, packet, findings, evidence, collections=None
             # Complete selected body; bound oversized multi-context arrays explicitly.
             body = dict(row)
             omitted = {}
+            # Only the view changes. Full candidate records above retain order,
+            # duplicates, literal fields and every original evidence endpoint.
+            refs = row.get("evidence_refs")
+            if isinstance(refs, list) and len(refs) > 200:
+                unique = list(dict.fromkeys(refs))
+                body["evidence_refs"] = unique if len(unique) <= 200 else unique[:100] + unique[-100:]
+                omitted["evidence_refs"] = {"total": len(refs), "shown": len(body["evidence_refs"])}
+                item = dict(
+                    item,
+                    reference_summary={
+                        "total": len(refs),
+                        "unique": len(unique),
+                        "file": item["path"],
+                        "by_document": dict(Counter(s.get("document_id") for s in sources)),
+                        "note": "编号仅作定位，重复及完整原序见候选文件。按需用 read_file 连续回读。",
+                    },
+                )
             for key in ["contexts", "comparisons"]:
                 if isinstance(body.get(key), list) and len(body[key]) > 6:
                     omitted[key] = {"total": len(body[key]), "shown": 6}

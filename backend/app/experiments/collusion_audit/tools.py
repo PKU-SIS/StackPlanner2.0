@@ -352,6 +352,8 @@ class AuditTools:
                     from .split_bids import rule_manifest_path
 
                     result = run_rule(self.rule_id, rule_manifest_path(self.project, self.rule_id), self.outputs / "bid_audit", permitted_root=self.project, cache_dir=self.cache, parsed_texts=derived)
+                if self.rule_id in {"M01", "M02", "M07"}:
+                    self.trace.event("collusion.text_engine", requested=focused, engine=result.get("metrics", {}).get("engine"), structured_sources=any(row.get("source_view_version") for row in (derived or {}).values()))
                 result["result_directory"] = "/mnt/user-data/outputs/bid_audit/" + result["run_id"]
                 self.runs.append(result)
                 if result.get("status") == "error":
@@ -444,7 +446,12 @@ class AuditTools:
                 from bid_audit.runner import read_result
 
                 root = self.result_root(run_id)
-                if example_offset is not None:
+                if example_offset is not None and collection == "priority_passages":
+                    if example_offset not in (0, offset) or example_offset < 0:
+                        raise ValueError(f"priority_passages 是平铺集合，按 offset={offset}, limit=1 读取，请省略 example_offset")
+                    # A flat collection has no sub-index. Keep the exact requested page.
+                    self.trace.event("collusion.flat_page_read", collection=collection, offset=offset, limit=limit, redundant_example_offset=example_offset)
+                elif example_offset is not None:
                     from .focus_delivery import lookup
 
                     return lookup(root, run_id, collection, offset, example_offset)
@@ -750,7 +757,8 @@ class AuditTools:
                 "audit_read_result",
                 read_result if focused else standard_read,
                 (
-                    "读取线索。组号与组内号从0开始。用 collection=findings, offset=组号, example_offset=组内号 读取单条和对应各端原文。也可不传example_offset，分页查任意集合，包括secondary_text。"
+                    "读取线索。组号与组内号从0开始。用 collection=findings, offset=组号, example_offset=组内号 读取单条和对应各端原文。仅 findings 支持组内号。"
+                    "priority_passages、secondary_text 等只传 offset、limit，例如第2条优先段落 collection=priority_passages, offset=1, limit=1，不传example_offset。"
                     if focused
                     else "读取当前规则结果集合；offset从0开始，limit1..200。小集合可用limit=total一次读取；每次最多60000字符且每条记录完整，next_offset非空须按实际游标继续；证据E000001对应evidence offset=0。"
                     if self.quality_controls and self.rule_level_review

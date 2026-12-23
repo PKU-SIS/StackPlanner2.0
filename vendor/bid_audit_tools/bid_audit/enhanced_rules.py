@@ -108,7 +108,8 @@ def run(ctx, rule_id):
 
             records = []
             scan = []
-            for doc in pdf_docs(ctx):
+            documents = pdf_docs(ctx)
+            for doc in documents:
                 fonts = font_records(ctx, doc)
                 records.extend(fonts)
                 pages = sorted({r["page"] for r in fonts})
@@ -126,6 +127,15 @@ def run(ctx, rule_id):
                     }
                 )
             data["font_resource_inventory"] = records
+            data["metrics"]["font_scan_totals"] = {
+                "bidder_count": len({doc["bidder"] for doc in documents}),
+                "bid_pdf_count": len(scan),
+                "physical_page_count": sum(r["physical_page_count"] for r in scan),
+                "pages_with_font_resources": sum(
+                    r["pages_with_font_resources"] for r in scan
+                ),
+                "note": "本项投标 PDF 原件合计，分册分别计数。文件总页数不等于成功提取字体的页数或资源记录数。",
+            }
             data["metrics"]["font_scan_coverage"] = scan
         if rule_id == "M06":
             data = image_ocr(ctx, data)

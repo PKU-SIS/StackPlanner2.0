@@ -10,7 +10,7 @@ import html5lib
 
 SECTIONS = ("overview", "scope", "findings", "explanations", "limitations", "recommendations", "sources")
 TEMPLATE = Path(__file__).with_name("templates") / "reader-report.html"
-INTERNAL_IDS = re.compile(r"(?<![A-Za-z0-9])(?:M(?:0\d{1,2}|1[0-5])|d\d{1,4}|[CE]\d{6})(?![A-Za-z0-9])|\b(?:spact|spart|audit_run)[_-]", re.I)
+INTERNAL_IDS = re.compile(r"(?<![A-Za-z0-9])(?:M(?:0\d{1,2}|1[0-5])|d\d{1,4}|[CE]\d{6,})(?![A-Za-z0-9])|\b(?:spact|spart|audit_run)[_-]", re.I)
 INTERNAL_NAMES = re.compile(
     r"(?<![A-Za-z0-9])(?:run_id|code_status|audit_run_id|finding_count|candidate_count|next_offset|artifact_metadata|source_scope|source_artifact_ids|SP2?|CentralAgent|Central|Reporter|Coder|Researcher|Perception)(?![A-Za-z0-9])|/(?:mnt|data\d*|home|tmp|project|knowledge)/|file://",
     re.I,

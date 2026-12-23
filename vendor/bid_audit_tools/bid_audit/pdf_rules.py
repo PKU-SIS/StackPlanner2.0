@@ -438,19 +438,48 @@ def resource_fonts(resources, seen=None, on_missing=None):
                 yield from resource_fonts(obj["/Resources"], seen, on_missing)
 
 
-def font_records(ctx, doc):
+def _pdf_scalar(mapping, key):
+    """PDF fields are untrusted, optional and sometimes indirect or malformed."""
+    try:
+        value = mapping[key]
+        if isinstance(value, str):
+            return value.encode("utf-8", errors="replace").decode()
+        if isinstance(value, int):
+            return int(value)
+    except Exception:
+        # A broken optional property must not suppress an otherwise readable font.
+        return None
+    return None
+
+
+def _pdf_info(reader):
+    try:
+        info = reader.metadata or {}
+    except Exception:
+        info = {}
+    return {
+        key: _pdf_scalar(info, "/" + key)
+        for key in ("Creator", "Producer", "CreationDate", "ModDate")
+    }
+
+
+def font_records(ctx, doc, *, program_details=None):
     cache = ctx.cache / (
-        digest((doc["sha256"] + "fonts-v4" + str(doc.get("pages"))).encode())
+        digest((doc["sha256"] + "fonts-v5" + str(doc.get("pages"))).encode())
         + ".fonts.json"
     )
     if cache.exists():
         saved = json.loads(cache.read_text())
         raw = saved["records"]
         issues = saved["warnings"]
+        programs = saved["programs"]
+        info = saved["pdf_info"]
     else:
         raw = []
         issues = []
         reader = PdfReader(doc["_path"])
+        info = _pdf_info(reader)
+        grouped = {}
         for pnum, p in selected_pages(doc, reader):
 
             def missing():
@@ -471,7 +500,36 @@ def font_records(ctx, doc):
                     hashes = {}
                     for field in ("/FontFile", "/FontFile2", "/FontFile3"):
                         if descriptor.get(field):
-                            hashes[field] = digest(descriptor[field].get_data())
+                            stream = descriptor[field]
+                            decoded = stream.get_data()
+                            sha = hashes[field] = digest(decoded)
+                            props = {
+                                k: _pdf_scalar(descriptor, "/" + k)
+                                for k in (
+                                    "FontName",
+                                    "Flags",
+                                    "FontFamily",
+                                    "FontStretch",
+                                    "FontWeight",
+                                )
+                            }
+                            subtype = _pdf_scalar(stream, "/Subtype")
+                            key = (sha, field, subtype, base, tuple(props.values()))
+                            if key not in grouped:
+                                grouped[key] = {
+                                    "sha256": sha,
+                                    "decoded_bytes": len(decoded),
+                                    "stream_key": field,
+                                    "stream_subtype": subtype,
+                                    "descriptor": props,
+                                    "base_font": base,
+                                    "subset_prefix": match[1] if match else None,
+                                    "embedding_extent": "unknown",
+                                    "representative_page": pnum,
+                                    "representative_resource": name,
+                                    "occurrences": 0,
+                                }
+                            grouped[key]["occurrences"] += 1
                     raw.append(
                         {
                             "page": pnum,
@@ -482,7 +540,29 @@ def font_records(ctx, doc):
                             "embedded_hashes": hashes,
                         }
                     )
-        dump(cache, {"records": raw, "warnings": issues})
+        programs = list(grouped.values())
+        dump(
+            cache,
+            {
+                "records": raw,
+                "warnings": issues,
+                "programs": programs,
+                "pdf_info": info,
+            },
+        )
+    # Cache is keyed by file bytes and page selection, never by bidder or lot.
+    if program_details is not None:
+        program_details.extend(
+            {
+                **program,
+                "document_id": doc["id"],
+                "bidder": doc["bidder"],
+                "round": doc["round"],
+                "lot": doc["lot"],
+                "pdf_info": info,
+            }
+            for program in programs
+        )
     ctx.warnings.extend(issues)
     return [
         {
@@ -502,7 +582,10 @@ def font_records(ctx, doc):
 
 
 def m11(ctx):
-    records = [r for d in pdf_docs(ctx) for r in font_records(ctx, d)]
+    programs = []
+    records = [
+        r for d in pdf_docs(ctx) for r in font_records(ctx, d, program_details=programs)
+    ]
     findings = []
     for field in ("base_font", "subset_prefix"):
         for scope, rs in shared(records, field):
@@ -519,7 +602,9 @@ def m11(ctx):
         for r in records
         for v in r["embedded_hashes"].values()
     ]
+    matched = set()
     for scope, rs in shared(hashes, "font_bytes_sha256"):
+        matched.add(scope)
         findings.append(
             {
                 "kind": "identical_embedded_font_bytes",
@@ -527,12 +612,35 @@ def m11(ctx):
                 "evidence": [r["evidence"] for r in rs],
             }
         )
+    details = [
+        row for row in programs if (row["round"], row["lot"], row["sha256"]) in matched
+    ]
+    preview = []
+    budget = 18000
+    for row in details[:20]:
+        budget -= len(json.dumps(row, ensure_ascii=False))
+        if budget < 0:
+            break
+        preview.append(row)
     return outcome(
         {
             "font_resource_occurrences": len(records),
             "embedded_font_occurrences": len(hashes),
+            "shared_font_summary": {
+                "total": len(details),
+                "preview": preview,
+                "truncated": len(preview) < len(details),
+                "collection": "shared_font_details",
+                "note": (
+                    "仅跨投标人字节相同组，按原始文件、字体流和描述符汇总。decoded_bytes 为解码字体流字节数，"
+                    "occurrences 为资源记录数。PDF Info 为文件自述，日期为原始值，null 表示缺失或不可读。"
+                    "子集命名前缀不证明实际嵌入范围，未比对源字库时为 unknown。"
+                    "文件生成软件与字节一致性本身不能证明制作人相同。"
+                ),
+            },
         },
         findings,
+        shared_font_details=details,
         status="ok" if records else "insufficient_data",
         limitations=[
             "Resource presence is reported, not per-glyph rendering usage.",

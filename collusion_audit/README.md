@@ -1,5 +1,7 @@
 # 围串标审核运行入口
 
+标准 `run` 入口默认请求文本聚焦模式，可在环境文件中用 `COLLUSION_TEXT_FOCUS=0` 关闭。请在新批次中核对实际引擎、阅读记录和未核事项，详见[交接手册](../docs/COLLUSION_HANDOFF.md)。
+
 请从[交接手册](../docs/COLLUSION_HANDOFF.md)开始。
 
 - `setup.sh`：安装本checkout独立后端环境。

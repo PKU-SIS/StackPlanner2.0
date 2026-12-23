@@ -165,7 +165,9 @@ def test_queue_is_parallel_retains_failures_and_does_not_reaudit_on_resume(tmp_p
         operator.run_batch(w, config, env_file, batch_name="trial", rules=["M01", "M02"], concurrency=2)
     result = operator.run_batch(w, config, env_file, batch_name="trial", rules=["M01", "M02"], concurrency=2, resume=True)
     assert result["completed_rules"] == ["M01", "M02"]
-    assert calls == ["M01", "M02", "M02"]
+    # Parallel workers can acquire the recording lock in either order.
+    assert sorted(calls[:2]) == ["M01", "M02"]
+    assert calls[2:] == ["M02"]
     assert (batch / "M02/attempt_001/metrics.json").exists()
     assert (batch / "M02/attempt_002/metrics.json").exists()
     manifest = json.loads((batch / "manifest.json").read_text())

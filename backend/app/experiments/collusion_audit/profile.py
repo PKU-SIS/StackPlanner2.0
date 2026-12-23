@@ -241,6 +241,7 @@ class CollusionProfile:
             quality_controls=quality_controls,
             report_format=report_format,
         )
+        self.catalog_error = False
         self.adapters.general_quality = general_quality
         self.adapters.resilient_delivery = resilient_delivery
         self.tools = self.adapters.build()
@@ -302,6 +303,9 @@ class CollusionProfile:
             from .report_edits import GUIDANCE
 
             skill += "\n" + GUIDANCE
+        from .quality_guidance import guide
+
+        skill = guide(skill, self)
         if central:
             skill = central_skill(skill)
         if central and self.general_quality:
@@ -313,6 +317,7 @@ class CollusionProfile:
         delivery_knowledge = KNOWLEDGE_GUIDANCE.split("【可核对业务完成门】", 1)[0] + RULE_LEVEL_GUIDANCE if self.rule_level_review else KNOWLEDGE_GUIDANCE
         if self.report_format == "html":
             delivery_knowledge = html_protocol(delivery_knowledge)
+        delivery_knowledge = guide(delivery_knowledge, self)
         return (
             skill.replace("RULE_ID", self.rule_id)
             + ("\n" + self.quality_guidance() if self.quality_controls else "")
@@ -595,7 +600,13 @@ class CollusionProfile:
                 "evidence_gaps_semantics": "unmet delegated work only",
             }
         if self.quality_controls and task.subagent_type == "reporter":
-            self.explicit_report_contract(task, calculation_runs)
+            try:
+                self.explicit_report_contract(task, calculation_runs)
+            except ValueError as exc:
+                if "Evidence catalog" in str(exc):
+                    self.catalog_error = True
+                    self.trace.event("collusion.catalog_error", action_id=task.action_id)
+                raise
         if self.report_format == "html":
             self.prepare_reader_report(task)
         if self.local_context_compat and task.subagent_type == "memory_recaller":
@@ -694,7 +705,9 @@ class CollusionProfile:
             from .html_report import READER_GUIDANCE, html_protocol
 
             base_prompt = html_protocol(base_prompt)
-            extra = html_protocol(extra) + "\n" + READER_GUIDANCE
+            from .quality_guidance import guide
+
+            extra = html_protocol(extra) + "\n" + guide(READER_GUIDANCE, self)
         if self.general_quality and task.subagent_type == "reporter" and not self.html_format_only:
             extra += "\n【本次原始证据等级字面量】artifact_metadata.evidence_level必须原样填写：" + str(self.rule.get("证据等级") or "") + "。这是当前完整规则原值，不能遗漏、改写或用风险意见代替。正文可用自然语言解释，但不得自造其他等级。"
         if self.resilient_delivery:
@@ -1017,27 +1030,33 @@ class CollusionProfile:
             eligible = self.request_run_id is not None and task.run_id == self.request_run_id and "thread_first_user_input" not in task.context_refs
             if not eligible or latest != canonical:
                 return
+        format_only = self.report_format == "html" and self.html_format_only
         evidence_ids = []
-        for row in self.adapters.runs:
+        for row in () if format_only else self.adapters.runs:
             if row.get("status") == "error":
                 continue
             file = self.adapters.result_root(row["run_id"]) / "evidence.jsonl"
             if file.exists():
-                evidence_ids.extend(json.loads(line)["evidence_id"] for line in file.read_text().splitlines() if line.strip())
+                with file.open() as stream:
+                    evidence_ids.extend(json.loads(line)["evidence_id"] for line in stream if line.strip())
         required = (self.rule_id, calculation_runs[-1]["audit_run_id"]) if calculation_runs else (self.rule_id,)
         from .identifier_provenance import evidence_reference_catalogs
 
         catalogs = (
-            *evidence_reference_catalogs(evidence_ids),
-            (
-                r"(?<![A-Za-z0-9_])d\d{3}(?![A-Za-z0-9_])",
-                tuple(d["id"] for d in self.manifest["documents"]),
-            ),
-            (
-                r"M\d{2}_\d{8}T\d{6}_[0-9a-f]{10}",
-                tuple(r["audit_run_id"] for r in calculation_runs),
-            ),
-            (r"\b(?:AUDIT|DECISION)-[A-Z0-9_-]+\b", ()),
+            ()
+            if format_only
+            else (
+                *evidence_reference_catalogs(evidence_ids),
+                (
+                    r"(?<![A-Za-z0-9_])d\d{3}(?![A-Za-z0-9_])",
+                    tuple(d["id"] for d in self.manifest["documents"]),
+                ),
+                (
+                    r"M\d{2}_\d{8}T\d{6}_[0-9a-f]{10}",
+                    tuple(r["audit_run_id"] for r in calculation_runs),
+                ),
+                (r"\b(?:AUDIT|DECISION)-[A-Z0-9_-]+\b", ()),
+            )
         )
         task.report_reference_contract = SPReportReferenceContract(required_literals=required, catalogs=catalogs)
         task.context_refs.setdefault("report_requirements", {})["required_literal_tokens"] = list(required)
@@ -1057,6 +1076,7 @@ class CollusionProfile:
             "collusion.explicit_reference_contract",
             action_id=task.action_id,
             required_literals=list(required),
+            unused_catalog_skipped=format_only,
             catalog_sizes={pattern: len(values) for pattern, values in catalogs},
         )
 
@@ -1177,8 +1197,10 @@ class CollusionProfile:
             task.context_refs["current_project_parties"] = parties
         if task.subagent_type != "reporter":
             return
+        from .quality_guidance import guide
+
         # The identical guide is already installed once in this role's system prompt.
-        task.context_refs["audit_task_context"]["domain_guidance"] = task.context_refs["audit_task_context"]["domain_guidance"].replace(READER_GUIDANCE, "")
+        task.context_refs["audit_task_context"]["domain_guidance"] = task.context_refs["audit_task_context"]["domain_guidance"].replace(guide(READER_GUIDANCE, self), "")
         task.context_refs["reader_report_context"] = reader_context(self.rule, self.manifest)
         if self.local_context_compat:
             from .template_assets import INSTRUCTION, reference_template

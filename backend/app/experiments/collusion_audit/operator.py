@@ -257,6 +257,10 @@ def child_environment(config, env_file):
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONPATH": os.pathsep.join([str(ROOT / "backend"), str(ROOT / "backend/packages/harness"), str(ROOT / "vendor/bid_audit_tools")]),
     }
+    # This entry point always enables structured sources and rule-level delivery.
+    env.setdefault("COLLUSION_TEXT_FOCUS", "1")
+    if env["COLLUSION_TEXT_FOCUS"] not in {"0", "1"}:
+        raise ValueError("COLLUSION_TEXT_FOCUS must be 0 or 1")
     for k in ("NO_PROXY", "no_proxy"):
         env[k] = ",".join(filter(None, [env.get(k, ""), "127.0.0.1", "localhost"]))
     return env
@@ -451,6 +455,7 @@ def run_batch(workspace, config, env_file, *, batch_name, rules=None, concurrenc
             raise ValueError("Resume requires an existing batch")
         identity = source_identity(workspace, config, env_file)
         plan = {"rules": rules, "concurrency": concurrency, "timeout": timeout, "workspace": str(workspace), "config": str(config), "env_file": str(env_file), "native_scheduling": True, "all_no_thinking": True, "json_repair": False}
+        plan["text_focus_requested"] = env["COLLUSION_TEXT_FOCUS"] == "1"
         if exists:
             old = read_json(batch / "plan.json")
             if old != plan or read_json(batch / "source-freeze.json") != identity:
