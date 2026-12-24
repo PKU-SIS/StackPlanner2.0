@@ -36,7 +36,7 @@ class ScriptedModel(BaseChatModel):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("structured_research", [False, True])
+@pytest.mark.parametrize("structured_research", [False, True, "array"])
 @pytest.mark.parametrize(
     ("entrypoint", "research_rounds"),
     [(e, n) for e in ("graph", "worker") for n in (1, 3, 0)] + [("review", 3)],
@@ -214,6 +214,11 @@ async def test_native_research_report_accept_finish_with_full_sources(
                 if structured_research
                 else "完整比较：来源0不收取，来源1收取5%，同一收费事项不一致。"
             )
+            if structured_research == "array":
+                content = [
+                    "适用范围及事实见来源0",
+                    "来源0不收取，来源1收取5%，同一收费事项不一致。",
+                ]
             return AIMessage(
                 content=json.dumps(
                     {

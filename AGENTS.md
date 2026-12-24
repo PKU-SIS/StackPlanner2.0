@@ -417,3 +417,5 @@ NBA inline contracts opt in with `allow_abstention: true`. Preserve explicit ter
 ## Standalone tender audit
 
 [招标文件审核](tender_audit/README.md) runs via `python -m tender_audit.run` in a separate process per case. Keep task configuration, prompts, skills and offline tests in `tender_audit/`. Run `python -m pytest tender_audit/tests` from the root with the backend environment.
+
+Keep the tender rule in `tender_audit_requirements` on Reporter tasks. Only alias the duplicate generated rule block in the task brief. Preserve separate user instructions and native acceptance. Researcher emits a JSON string array as the value of `artifact_content`, Reporter emits an object. Diagnose malformed handoffs without rewriting model output. Evidence layout and identifier hints are advisory only.

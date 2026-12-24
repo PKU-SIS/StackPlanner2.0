@@ -3,16 +3,17 @@
 import copy
 import hashlib
 import json
+import re
 import threading
 from pathlib import Path
 
 from langchain_core.messages import ToolMessage
 
-REQUEST_PROJECTION_POLICY = "same_request_lossless_sources_v2"
+REQUEST_PROJECTION_POLICY = "same_request_lossless_sources_v3"
 REFERENCE_HELP = (
-    "本请求各检索结果的chunks是来源索引字符串，或{ref,set,drop}。全文见当前这条结果的audit_shared_sources；"
+    "本请求各检索结果的chunks是真实来源ID字符串，或{ref,set,drop}。全文见当前这条结果的audit_shared_sources；"
     "公共文档字段见audit_shared_source_metadata。还原命中：合并公共字段与对应来源，再删除drop字段并覆盖set字段（省略即为空）。"
-    "所有原文、真实id、位置和表格信息均完整保留；最终证据使用来源真实id，不使用s开头的内部索引。无需额外读取。"
+    "所有原文、真实id、位置和表格信息均完整保留；最终证据使用来源真实id。无需额外读取。"
 )
 
 
@@ -86,8 +87,13 @@ def project_sources(messages, *, dataset_id: str):
                 hashlib.sha256(chunk["content"].encode()).hexdigest(),
             )
             if identity not in identities:
-                identities[identity] = f"s{len(sources) + 1:04d}"
-                sources[identities[identity]] = chunk
+                # Keep model-visible references identical to the ledger and report IDs.
+                # An ID with two versions cannot serve as an unambiguous lookup key.
+                cid = identity[0]
+                if cid in sources:
+                    return messages, stats
+                identities[identity] = cid
+                sources[cid] = chunk
             ref = identities[identity]
             canonical = sources[ref]
             overrides = {
@@ -141,6 +147,11 @@ def project_sources(messages, *, dataset_id: str):
     return projected, stats
 
 
+_PRODUCT_CODE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:[A-Za-z]{2,12}[A-Za-z0-9]{0,8}[-_][A-Za-z0-9-]{0,12}\d[A-Za-z0-9-]{0,8}#?|[A-Z][a-z]{2,14}[A-Z][a-z]{2,14})(?![A-Za-z0-9])"
+)
+
+
 class EvidenceLedger:
     """Case-local immutable bodies plus exact per-hit provenance, no selection."""
 
@@ -188,6 +199,46 @@ class EvidenceLedger:
                 "raw_hits": len(chunks),
                 "unique_sources": len(self._sources),
             }
+
+    def product_candidates(self, visible):
+        """Index model-like terms in visible tables, without classifying them."""
+        index = {}
+        with self.lock:
+            for row in self._sources.values():
+                chunk = row["chunk"]
+                cid = str(chunk["id"])
+                if cid not in visible or "<table" not in chunk["content"]:
+                    continue
+                for match in _PRODUCT_CODE.finditer(chunk["content"]):
+                    index.setdefault(match[0], cid)
+                    if len(index) >= 24:
+                        return index
+        return index
+
+    def table_boundaries(self, omitted=()):
+        """Flag ambiguous layout for review without changing sources or inferring ownership."""
+        previews = {}
+        with self.lock:
+            for row in self._sources.values():
+                chunk = row["chunk"]
+                if str(chunk["id"]) in omitted:
+                    continue
+                header, sep, table = chunk["content"].partition("<table")
+                if not sep:
+                    continue
+                names = re.findall(r"(?:标的|产品|设备|品目|货物)名称[：:]", header)
+                if not names:
+                    continue
+                positions = chunk.get("positions")
+                pages = {
+                    pos[0]
+                    for pos in (positions if isinstance(positions, list) else [])
+                    if isinstance(pos, list) and pos and isinstance(pos[0], int)
+                }
+                if len(names) > 1 or len(pages) > 1:
+                    cells = re.sub(r"<[^>]*>", " ", "<table" + table[:1024])
+                    previews[str(chunk["id"])] = " ".join(cells.split())[:80]
+        return previews
 
     def snapshot(self) -> list[dict]:
         with self.lock:

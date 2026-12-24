@@ -12,6 +12,11 @@ TECHNICAL = re.compile(
     r"error|timeout|failed|invalid|incomplete|unexecuted|early:|recovered|protocol|truncated|tool call|no response|budget|blocked",
     re.I,
 )
+# A page break in a document table is a layout caveat. Mask only that
+# phrase in the diagnostic view, never a tool/model error or the actual gap.
+TABLE_LAYOUT = re.compile(
+    r"(?:参数表|表格|表头|表内内容)(?:可能|存在|出现|发生|被)?跨页截断"
+)
 MATERIAL = re.compile(
     r"附件|公告|外部|另附|另见|另行提供|评标记录|评标报告|目录|清单|未上传|未提供"
 )
@@ -21,6 +26,43 @@ UNCERTAIN = re.compile(
 REVIEW = re.compile(
     r"未|无法|不明|不确定|需核|待核|不详|核实|未能|不足|缺|复核|确认|另附|另行|不完整|不明确"
 )
+
+
+def handoff_issue(trace):
+    """Classify the last raw handoff for feedback only. Never change its content."""
+    records = getattr(trace, "model_records", ())
+    last = next((m for m in reversed(records) if m["agent"] == "researcher"), {})
+    outputs = last.get("outputs")
+    if not outputs or not isinstance(outputs[0], dict):
+        return "contract"
+    raw = outputs[0].get("content")
+    if not isinstance(raw, str):
+        return "contract"
+    if re.search(r'"artifact_content"\s*:\s*"\s*(?:\[\s*[\[{"\\]|\{\s*")', raw):
+        return "quoted_structure"
+    try:
+        json.JSONDecoder().raw_decode(raw, raw.index("{"))
+    except json.JSONDecodeError as exc:
+        if "control character" in exc.msg:
+            return "control_character"
+        if "delimiter" in exc.msg:
+            return "delimiter"
+        return "syntax"
+    except (ValueError, RecursionError):
+        return "syntax"
+    return "contract"
+
+
+def failure_stage(code, last_agent):
+    if not code:
+        return None
+    if code.startswith("RESEARCH_") or code == "SOURCE_ACCESS_FAILED":
+        return "researcher"
+    if code.startswith("REPORT_"):
+        return "reporter"
+    if code.startswith("CENTRAL_"):
+        return "central"
+    return last_agent
 
 
 def require_work(result, reason):
@@ -50,7 +92,7 @@ def business_limits(profile, result, role, report, *, typed=False):
         or meta.get("created_paths")
         or any(
             len(g.strip()) < 10
-            or TECHNICAL.search(g)
+            or TECHNICAL.search(TABLE_LAYOUT.sub("", g) if typed else g)
             or (not typed and not UNCERTAIN.search(g))
             for g in gaps
         )
@@ -110,11 +152,14 @@ def handle_result(profile, task, result):
             or meta.get("recovered_tool_evidence")
             or not result.artifact_content
         ):
-            profile.format_recovery = True
+            issue = handoff_issue(profile.trace)
+            profile.format_recovery = issue
+            profile.trace.event(
+                "audit.handoff_invalid", action_id=task.action_id, issue=issue
+            )
             require_work(
                 result,
-                FORMAT
-                + "。仅重交原生研究信封，原文双引号用中文引号或正确转义，禁止输出最终报告。",
+                f"{FORMAT} [{issue}]. Resubmit the native research object using existing evidence.",
             )
             return
         if profile.control.failed_queries or not profile.ledger.snapshot():

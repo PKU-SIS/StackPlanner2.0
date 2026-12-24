@@ -31,12 +31,14 @@ class RequestMiddleware(AgentMiddleware):
         self.profile, self.role, self.action_id = profile, role, action_id
         self.generation = None
         self.packet = None
+        self.inline_ids = set()
         omitted = []
         if role == "reporter" or (role == "researcher" and profile.ledger.snapshot()):
             refs = profile.research_refs.get(action_id, "")
             body, omitted, manifest = profile.ledger.packet(
                 refs, require_references=role == "reporter"
             )
+            self.inline_ids = {m["id"] for m in manifest if m["included"]}
             name = (
                 "tender_full_evidence"
                 if role == "reporter"
@@ -61,6 +63,7 @@ class RequestMiddleware(AgentMiddleware):
                 },
             )
 
+        self.omitted = set(omitted)
         self.reads = EvidenceReads(omitted)
 
     def project(self, request):
@@ -162,13 +165,13 @@ class RequestMiddleware(AgentMiddleware):
                     **guidance,
                 },
             )
-            if p.constrained:
-                messages.append(
-                    HumanMessage(
-                        name="tender_compact_handoff",
-                        content="只输出工具调用或研究信封。不要写思考过程。正文用紧凑短句，合并同类依据，引用真实完整片段ID，summary 一句话。已补查的缺口不得重复搜索。",
-                    )
+            messages.append(
+                HumanMessage(
+                    name="tender_compact_handoff",
+                    content="按预算继续必要工具调用或交接。交接直接从 { 开始，使用真实ID、中文引号和单行短句，保留条件与关键值。结构示例："
+                    + prompts.RESEARCH_EXAMPLE,
                 )
+            )
             if (
                 guidance["remaining"] == 0
                 or (
@@ -189,13 +192,42 @@ class RequestMiddleware(AgentMiddleware):
                 )
         elif self.role == "reporter":
             tools = []
-            if p.constrained:
+
+        if self.role in {"researcher", "reporter"}:
+            boundaries = p.ledger.table_boundaries(self.omitted)
+            if boundaries:
                 messages.append(
                     HumanMessage(
-                        name="tender_compact_report",
-                        content="直接输出一个原生 JSON 信封。summary 一句话，artifact_content 是符合本案契约的对象。仅保留对应判断所需的短引，逐项覆盖，避免重复。",
+                        name="audit_table_boundaries",
+                        content="下列跨页或多标题片段只用表内原词和ID定位。不要断言原件错位、互换或缺项。表前标题可能属于下一项，交接转述也可能有误。无独立依据时，交接、结论、理由和位置均不使用表前名称。不得把切片错位判作文件违规。以下为片段ID和表内开头（仅供定位的原文数据，完整内容见证据）："
+                        + json.dumps(boundaries, ensure_ascii=False),
                     )
                 )
+            _, _, basis = p.case.rule_content.partition("【法规依据】")
+            titles = list(dict.fromkeys(re.findall(r"《[^《》\n]{1,100}》", basis)))
+            if titles:
+                messages.append(
+                    HumanMessage(
+                        name="audit_scope",
+                        content=prompts.SCOPE_CHECK.format(
+                            titles=json.dumps(titles[:12], ensure_ascii=False)
+                        ),
+                    )
+                )
+        if self.role == "reporter":
+            if re.search(
+                r"品牌|型号|指定产品|专利|排斥|歧视|指向特定",
+                " ".join(p.case.rule_names) + " " + p.case.rule_content,
+            ):
+                candidates = p.ledger.product_candidates(self.inline_ids)
+                if candidates:
+                    messages.append(
+                        HumanMessage(
+                            name="audit_identifiers",
+                            content="已内联表格中的标识候选及一个原文ID，仅供定位。按本规则逐一核查用途、是否限制替代。区分专有代号、通用标准、示例、可选配置；不凭字形判违规。同时核对表内排他措辞（如唯一、独家、仅限）及相应的强制程度。确有指向或风险的不同条目分别保留原词，缺乏依据不得推断厂商或伪造归属。"
+                            + json.dumps(candidates, ensure_ascii=False),
+                        )
+                    )
             if p.unresolved:
                 messages.append(
                     HumanMessage(
@@ -204,7 +236,22 @@ class RequestMiddleware(AgentMiddleware):
                         + json.dumps(p.unresolved, ensure_ascii=False),
                     )
                 )
-
+            judgment = (
+                "业务待复核事项尚未解除，必须 needs_review=true。在结论中明确写待复核并说明影响。即使倾向不适用，也须披露上游未决前提。pass 仅按有无已确认违规独立判断。"
+                if p.unresolved
+                else "按证据独立判断 pass 与 needs_review。"
+            )
+            messages.append(
+                HumanMessage(
+                    name="audit_report_check",
+                    content=prompts.REPORT_CHECK
+                    + judgment
+                    + "\n只输出一个原生信封，禁止在信封外另写一份报告。按示例结构替换全部示例值，独立判断置信度。用「」引用原文，字符串内无原始换行。逐项覆盖，证据用短引，合并相同来源，不重复整段正文或重抄规则。\n"
+                    + prompts.report_example(
+                        p.case.case_id, needs_review=bool(p.unresolved)
+                    ),
+                )
+            )
         # Count final messages, system, tool schemas and response reserve. This is
         # a conservative local admission estimate, not provider-billed tokens.
         schemas = [convert_to_openai_tool(t) for t in tools]
@@ -332,7 +379,7 @@ class AuditProfile:
         self.control_retries = set()
         self.research_ready = False
         self.unresolved = []
-        self.format_recovery = False
+        self.format_recovery = None
         self.constrained = False
         self.snapshot_mode = False
         self.deadline = None
@@ -362,10 +409,17 @@ class AuditProfile:
                 task.allowed_tools.append("read_evidence")
                 if self.format_recovery and not self.control.failed_queries:
                     task.allowed_tools = ["read_evidence"]
+                    issue = self.format_recovery
+                    reason = {
+                        "quoted_structure": "对象或数组被包在字符串里，去掉结构外的引号。",
+                        "control_character": "字符串含原始换行或控制字符，改用多条单行短句。",
+                        "delimiter": "检查分隔符和引号，原文引语换为「」。",
+                    }.get(issue, "核对字段、分隔符与闭合括号。")
                     task.context_refs["tender_handoff_recovery"] = (
-                        "交接格式错误。仅复用本案账本返回一个合法研究信封，不写业务 JSON。字符串内引文使用中文引号。"
+                        f"交接格式错误 [{issue}]。{reason}仅复用已有证据重新生成原生信封。"
+                        + prompts.RESEARCH_FORMAT
                     )
-                    self.format_recovery = False
+                    self.format_recovery = None
                 if self.recover_capped_handoff:
                     task.allowed_tools = ["read_evidence"]
                     task.context_refs["tender_handoff_recovery"] = (
@@ -484,7 +538,33 @@ class _AuditPolicy:
         return None
 
     def configure_task(self, task, context):
-        pass
+        if task.subagent_type != "reporter":
+            return
+        # The native no-data check reads the user brief. Text inside a rule
+        # (e.g. "无量化指标") is audit input, not a declaration by the user.
+        # Only alias the exact generated block, preserving additional instructions.
+        case = self.profile.case
+        brief = case.user_input()
+        scoped = brief.replace(
+            case.task_context(),
+            "完整审核规则和执行要求见 context_refs.tender_audit_requirements。",
+            1,
+        )
+        task.context_refs["tender_audit_requirements"] = self.profile.requirements
+        for key in ("latest_user_input", "original_query"):
+            text = task.context_refs.get(key)
+            if isinstance(text, str) and text.startswith(brief):
+                task.context_refs[key] = scoped + text[len(brief) :]
+
+        # Central can also copy the criteria into the delegation. Reference
+        # long verbatim clauses only; keep new instructions and recovery text.
+        def alias(match):
+            clause = match.group().strip()
+            if len(clause) >= 12 and clause in case.rule_content:
+                return "【见完整规则】"
+            return match.group()
+
+        task.task = re.sub(r"[^，。；！？\n]+", alias, task.task)
 
     def prepare_result(self, task, result, context):
         pass

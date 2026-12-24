@@ -270,7 +270,7 @@ async def run(directory, case):
     }
     save(directory / "input.json", case.public_dict())
     save(directory / "public-contract.json", state_input["sp_task_contract"])
-    from tender_audit.delivery import diagnose
+    from tender_audit.delivery import diagnose, failure_stage
 
     start = time.monotonic()
     budget = float(os.getenv("TENDER_AUDIT_RULE_TIMEOUT_SECONDS", "1800"))
@@ -365,8 +365,11 @@ async def run(directory, case):
         code = "SOURCE_ACCESS_FAILED"
     metrics.update(
         failure_code=code,
-        failure_stage=trace.model_records[-1]["agent"]
-        if code and trace.model_records
+        failure_stage=failure_stage(
+            code, trace.model_records[-1]["agent"] if trace.model_records else None
+        ),
+        last_model_agent=trace.model_records[-1]["agent"]
+        if trace.model_records
         else None,
         attempts=profile.attempts,
         control_retries=sorted(profile.control_retries),
