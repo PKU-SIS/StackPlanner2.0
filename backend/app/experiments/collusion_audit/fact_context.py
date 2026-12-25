@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 from collections import Counter
 
 from langchain.agents.middleware import AgentMiddleware
@@ -318,6 +319,48 @@ def reuse_observed_tool_facts(facts, messages):
     return result
 
 
+def finish_index_read(request, brief, indexes, trace):
+    """Honor an explicit single-read delegation only after verifying both complete fields."""
+    if not brief or len(request.tools or []) != 1 or len(indexes) != 1:
+        return request
+    tool = request.tools[0]
+    name = tool.get("function", tool).get("name") if isinstance(tool, dict) else getattr(tool, "name", None)
+    if name != "read_file" or not re.search(r"(?:仅用|只允许执行|仅允许执行|只用|仅执行)\s*(?:一|1)次\s*read_file\b", brief):
+        return request
+    keys = ("shared_anomalies", "first_review_locations")
+    index = indexes[0]
+    nav = index.get("result_navigation") or {}
+    if "facts-index.json" not in brief or not all(key in brief and nav.get(key) for key in keys):
+        return request
+    msg = next((m for m in reversed(request.messages) if isinstance(m, ToolMessage)), None)
+    if not msg or msg.name != name or not isinstance(msg.content, str):
+        return request
+    try:
+        receipt = json.loads(msg.content)
+    except ValueError:
+        return request
+    if not isinstance(receipt, dict) or receipt.get("source") != "verified_current_calculation_source" or receipt.get("offset") != 0:
+        return request
+    if not index.get("audit_run_id") or receipt.get("audit_run_id") != index["audit_run_id"] or receipt.get("file_path") != nav.get("index"):
+        return request
+    # Compare the response with the exact serialization of both trusted, current-run values.
+    window = receipt.get("text")
+    if not isinstance(window, str):
+        return request
+    for key in keys:
+        expected = json.dumps(nav[key], ensure_ascii=False, indent=2).replace("\n", "\n    ")
+        if f'"{key}": {expected}' not in window:
+            return request
+    note = HumanMessage(
+        name="audit_index_read_complete",
+        content="已按本次委派完成唯一一次索引读取，shared_anomalies 和 first_review_locations 已完整返回。工具阶段已经结束。"
+        "现在直接输出原生阶段结果，只写一个 JSON 对象，从 { 开始、以 } 结束。summary 简短，artifact_content 保留各方摘句、页码和实际局限。禁止输出工具调用、XML、代码围栏或下一步计划。",
+    )
+    if trace:
+        trace.event("collusion.single_index_read_complete", tool_call_id=msg.tool_call_id)
+    return request.override(messages=[*request.messages, note], tools=[], tool_choice=None)
+
+
 class CurrentCodeFactsMiddleware(AgentMiddleware):
     def __init__(
         self,
@@ -334,6 +377,7 @@ class CurrentCodeFactsMiddleware(AgentMiddleware):
         self.reuse_tool_facts = reuse_tool_facts
         self.preserve_lexical_frontier = preserve_lexical_frontier
         self.report_synthesis_view = report_synthesis_view
+        self.delegation_brief = getattr(preloaded_task, "task", None)
         self.preloaded_action_id = getattr(preloaded_task, "action_id", None)
         self.preloaded_calculation_runs = copy.deepcopy(getattr(preloaded_task, "context_refs", {}).get("audit_calculation_runs", []))
         self.compact_paired_source_view = compact_paired_source_view
@@ -523,7 +567,8 @@ class CurrentCodeFactsMiddleware(AgentMiddleware):
                     trace = getattr(self.adapter, "trace", None)
                     if trace:
                         trace.event("collusion.lossless_source_transport", tool_call_id=message.tool_call_id, original_chars=len(json.dumps(prepared, ensure_ascii=False)), projected_chars=len(body), full_literal_text_preserved=True)
-        return request.override(messages=[*messages, note])
+        projected = request.override(messages=[*messages, note])
+        return finish_index_read(projected, self.delegation_brief, indexes, getattr(self.adapter, "trace", None))
 
     def wrap_model_call(self, request, handler):
         return handler(self.project(request))

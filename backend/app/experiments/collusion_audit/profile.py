@@ -1,5 +1,6 @@
 """Per-run capabilities and full instructions; native scheduling remains authoritative."""
 
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -1229,6 +1230,7 @@ class CollusionProfile:
         paths = metadata.get("created_paths")
         errors, warnings = [], []
         price_errors = []
+        checked_hashes = {}
         ignored_non_html_paths = []
         # A native file recovery can preserve an auxiliary stem/Markdown claim
         # beside the actual current HTML. Validate the HTML contract without
@@ -1244,7 +1246,9 @@ class CollusionProfile:
         else:
             for path in paths:
                 try:
-                    text = self.output_path(path).read_text()
+                    data = self.output_path(path).read_bytes()
+                    text = data.decode("utf-8")
+                    checked_hashes[path] = hashlib.sha256(data).hexdigest()
                 except (OSError, ValueError):
                     errors.append("最终HTML文件尚未实际创建或不属于当前任务。")
                     continue
@@ -1264,6 +1268,8 @@ class CollusionProfile:
                 errors += review["errors"]
                 warnings += review["warnings"]
         metadata["reader_report_checks"] = {"passed": not errors, "errors": list(dict.fromkeys(errors)), "warnings": list(dict.fromkeys(warnings)), "json_repair": False}
+        if not errors:
+            metadata["reader_report_checks"]["sha256_by_path"] = checked_hashes
         if ignored_non_html_paths:
             metadata["reader_report_checks"]["ignored_non_html_declared_paths"] = ignored_non_html_paths
         if self.html_format_only:

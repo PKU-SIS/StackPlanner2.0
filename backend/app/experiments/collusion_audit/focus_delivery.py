@@ -219,7 +219,13 @@ def excerpts(row, ex, ev):
         yield row["priority"], x[:48]
 
 
-def navigation(rows, evidence, root, rid, limit=38000):
+def disk_index(index):
+    """Put small identity fields and the navigation before large bodies for offset-zero reads."""
+    prefix = {k: index[k] for k in ("audit_run_id", "rule_id", "code_status", "result_navigation") if k in index}
+    return {**prefix, **index}
+
+
+def navigation(rows, evidence, root, rid, limit=38000, *, collections=None):
     proof = {e["evidence_id"]: e for e in evidence}
     picks = {}
     families = Counter()
@@ -267,7 +273,21 @@ def navigation(rows, evidence, root, rid, limit=38000):
                 fam,
             )
         ].append(line)
-    remaining = limit
+    from .shared_anomalies import comparison_lines
+
+    # Spend the existing preview budget. Never evict A-tier evidence for this panel.
+    reserved = sum(len(s) + 4 for (tier, _), group in streams.items() if tier == "A" for s in group)
+    panel = comparison_lines(rows, proof, lexicon()[0], min(1250, limit - reserved)) if rid in {"M01", "M02", "M07"} and limit > reserved else []
+    import json
+
+    # First-record keys answer the computation brief without expanding each collection.
+    fields = {k: list(v[0]) for k, v in (collections or {}).items() if k in {"findings", "priority_passages", "secondary_text", "evidence"} and v and isinstance(v[0], dict)}
+    field_cost = len(json.dumps(fields, ensure_ascii=False)) + 22
+    remaining = limit - sum(len(line) + 4 for line in panel)
+    if not fields or field_cost > min(720, remaining - reserved):
+        fields = {}
+    else:
+        remaining -= field_cost
     view = defaultdict(list)
     score = Counter()
     # Small high-signal entry list for triage. All unselected evidence is still addressable.
@@ -288,7 +308,9 @@ def navigation(rows, evidence, root, rid, limit=38000):
                     key_examples[fam].append(line.split()[0])
     bounds = {p: len(rows[int(p.split(".")[0])].get("examples") or [None]) - 1 for items in key_examples.values() for p in items}
     return {
-        "first_review_locations": dict(key_examples),
+        **({"record_fields": fields} if fields else {}),
+        **({"shared_anomalies": panel} if panel else {}),
+        "first_review_locations": {family: list(dict.fromkeys(positions)) for family, positions in key_examples.items()},
         "last_example_offset_by_location": bounds,
         "addressing": {"findings": "offset=组号，example_offset=组内号，照抄摘录开头的两个十进制整数，点号是分隔符，不是小数点。", "priority_passages": "仅传 offset=独立段落序号、limit=1，省略 example_offset。"},
         "review_focus": dict(view),
@@ -301,7 +323,7 @@ def navigation(rows, evidence, root, rid, limit=38000):
         "index": root + "/facts-index.json",
         "full_result": root + "/complete-code-result.json",
         "how_to_read": (
-            "first_review_locations 是分类型优先阅读示例，其余按问题补查。序号为 findings 零基偏移.组内 example_offs"
+            "record_fields 为非空集合首条字段（如有）。仅计算交接有规模与结构即可，勿遍历样例。复核按需读 first_review_locations。序号为 findings 零基偏移.组内 example_offs"
             'et。用 audit_read_result(run_id,collection="findings",offset=组号,example_offse'
             "t=组内号) 回查各端原文、文件和页码。短句仅导航。相同提示仅展示一例，低优先线索见 secondary_text。未核不能认定排除。"
         ),

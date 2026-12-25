@@ -380,15 +380,15 @@ class AuditTools:
                         result.pop("general_quality_review", None)
                         atomic(self.result_root(result["run_id"]) / "facts-index.json", index)
                     if self.quality_controls and result.get("metrics", {}).get("engine") == "text_focus_v1":
-                        from .focus_delivery import navigation
+                        from .focus_delivery import disk_index, navigation
                         from .full_results import unpack_complete_result
 
                         cols = unpack_complete_result(packet)["collections"]
-                        nav = navigation(cols["findings"], cols["evidence"], result["result_directory"], self.rule_id)
+                        nav = navigation(cols["findings"], cols["evidence"], result["result_directory"], self.rule_id, collections=cols)
                         index["result_navigation"] = nav
                         result["result_navigation"] = nav
                         result["code_result_delivery"] = "focused_rule_evidence"
-                        atomic(self.result_root(result["run_id"]) / "facts-index.json", index)
+                        atomic(self.result_root(result["run_id"]) / "facts-index.json", disk_index(index))
                     elif self.rule_id == "M01" and len(json.dumps(packet, ensure_ascii=False)) > 80000:
                         from .full_results import unpack_complete_result
                         from .m01_delivery import materialize_candidates

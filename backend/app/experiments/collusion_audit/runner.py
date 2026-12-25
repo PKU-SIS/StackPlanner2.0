@@ -41,6 +41,29 @@ def select_report_artifact(state, run_id, report_format="markdown"):
     return None
 
 
+def recoverable_finish(exc, state, run_id, report):
+    """Only an exhausted graph *after* native FINISH can reuse a validated file."""
+    from langgraph.errors import GraphRecursionError
+
+    if not isinstance(exc, GraphRecursionError) or not report:
+        return False
+    selected = select_report_artifact(state, run_id, "html")
+    last = state.get("sp_last_handler_result") or {}
+    if not selected or last.get("action_type") != "FINISH" or last.get("run_id") != run_id or last.get("error"):
+        return False
+    meta = selected.get("metadata") or {}
+    checks = meta.get("reader_report_checks") or {}
+    path = selected["virtual_path"]
+    return bool(
+        meta.get("completion_status") in ("complete", "completed")
+        and meta.get("target_agent") == "reporter"
+        and path in (meta.get("created_paths") or [])
+        and checks.get("passed") is True
+        and not checks.get("errors")
+        and (checks.get("sha256_by_path") or {}).get(path) == hashlib.sha256(report.encode()).hexdigest()
+    )
+
+
 def select_markdown_artifact(state, run_id):
     return select_report_artifact(state, run_id, "markdown")
 
@@ -348,6 +371,7 @@ async def run_rule_task(
     budget = PayloadBudget(trace) if quality_controls else None
     token = CURRENT_BUDGET.set(budget)
     state, error, iterator = {}, None, None
+    graph_error = None
     try:
         graph = make_sp_agent(run_config, app_config=config, extensions=extensions)
         iterator = graph.astream({"messages": [HumanMessage(content=profile.user_input())]}, config=run_config, context=context, stream_mode=["values", "custom"]).__aiter__()
@@ -375,6 +399,7 @@ async def run_rule_task(
                     await asyncio.gather(next_event, return_exceptions=True)
     except Exception as exc:
         error = trace.safe(type(exc).__name__ + ": " + str(exc))
+        graph_error = exc
         trace.event("collusion.failed", error=error)
     finally:
         CURRENT_BUDGET.reset(token)
@@ -392,11 +417,13 @@ async def run_rule_task(
     if selected:
         try:
             source = profile.output_path(str(selected.get("virtual_path", "")))
-            report = source.read_text()
-            (directory / report_filename).write_text(report)
+            candidate = source.read_bytes().decode("utf-8")
+            (directory / report_filename).write_text(candidate, encoding="utf-8")
+            report = candidate
         except Exception as exc:
             error = error or trace.safe(type(exc).__name__ + ": " + str(exc))
     run_ids = [result["run_id"] for result in profile.adapters.runs if result.get("status") != "error"]
+    recovered = False
     valid = bool(not error and selected and report and rule["合并规则ID"] in report and any(run_id in report for run_id in run_ids))
     if report_format == "html":
         from .html_report import validate_html_report
@@ -404,11 +431,17 @@ async def run_rule_task(
         if html_format_only:
             from .fast_delivery import html_format_errors
 
-            valid = bool(not error and selected and report and run_ids and not html_format_errors(report))
+            admissible = bool(selected and report and run_ids and not html_format_errors(report))
+            recovered = admissible and recoverable_finish(graph_error, state, run_id, report)
+            valid = admissible and (not error or recovered)
         else:
             valid = bool(not error and selected and report and run_ids and not validate_html_report(report, expected_grade=str(rule.get("证据等级") or ""), rule_id=rule["合并规则ID"], metadata=selected.get("metadata") or {}))
     if profile.adapters.ledger is not None:
         valid = valid and profile.adapters.ledger.status()["complete"]
+    recovered_error = None
+    if recovered and valid:
+        recovered_error, error = error, None
+        trace.event("collusion.verified_finish_recovered", graph_error=recovered_error, artifact=selected["artifact_id"])
     tool_errors = [record for record in trace.tool_records if record.get("status") != "completed"]
     metrics = trace.metrics(time.monotonic() - started)
     if profile.knowledge is not None:
@@ -421,6 +454,7 @@ async def run_rule_task(
             "rule_name": rule["规则名称"],
             "status": "completed" if valid else "failed",
             "error": error,
+            "recovered_graph_error": recovered_error,
             "native_finish": state.get("sp_current_stage") == "finished",
             "selected_markdown_artifact": bool(selected) and report_format == "markdown",
             "selected_html_artifact": bool(selected) and report_format == "html",
