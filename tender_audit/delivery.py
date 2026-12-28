@@ -74,6 +74,46 @@ def require_work(result, reason):
     result.recommended_action = "retry"
 
 
+CELL_END = re.compile(
+    r"(?:参数|条款|表格|表内|单元格|原文)(?:内容)?在(?:"
+    r"[「“]([^」”\n]{3,48})[」”](?:处)?(?:被)?截断|"
+    r"(?:chunk|片段)\s*([a-zA-Z0-9_-]{1,80})\s*(?:第\d+页|中)?(?:被)?截断于[「“]([^」”\n]{3,48})[」”])",
+    re.I,
+)
+
+
+def execution_gap(text, sources):
+    """Disambiguate quoted cell boundaries only in explicit business limitations."""
+    view = TABLE_LAYOUT.sub("", text)
+    if "截断" not in view or re.search(
+        r"模型|工具|请求|输出|响应|上下文|尚需补查|待补查", view
+    ):
+        return TECHNICAL.search(view) or "截断" in view
+
+    def confirmed(match):
+        end = re.compile(re.escape(match[1] or match[3]) + r"\s*</t[dh]\s*>", re.I)
+        return (
+            ""
+            if any(
+                (
+                    str(row["chunk"]["id"]) == match[2]
+                    if match[2]
+                    else re.search(
+                        r"(?<![a-zA-Z0-9_-])"
+                        + re.escape(str(row["chunk"]["id"]))
+                        + r"(?![a-zA-Z0-9_-])",
+                        text,
+                    )
+                )
+                and end.search(row["chunk"]["content"])
+                for row in sources
+            )
+            else match[0]
+        )
+
+    return TECHNICAL.search(CELL_END.sub(confirmed, view))
+
+
 def business_limits(profile, result, role, report, *, typed=False):
     """Only move *all* remaining gaps when a bounded, grounded review is possible."""
     meta = result.artifact_metadata
@@ -90,15 +130,16 @@ def business_limits(profile, result, role, report, *, typed=False):
         or profile.control.calls < 2
         or not result.artifact_content
         or meta.get("created_paths")
-        or any(
-            len(g.strip()) < 10
-            or TECHNICAL.search(TABLE_LAYOUT.sub("", g) if typed else g)
-            or (not typed and not UNCERTAIN.search(g))
-            for g in gaps
-        )
     ):
         return []
     sources = profile.ledger.snapshot()
+    if any(
+        len(g.strip()) < 10
+        or (execution_gap(g, sources) if typed else TECHNICAL.search(g))
+        or (not typed and not UNCERTAIN.search(g))
+        for g in gaps
+    ):
+        return []
     body = json.dumps(result.artifact_content, ensure_ascii=False)
     cited = [
         str(x["chunk"]["id"])
@@ -117,6 +158,22 @@ def business_limits(profile, result, role, report, *, typed=False):
             and len(guidance["last_rounds"]) >= 2
         )
     )
+    # The bound tender index cannot establish external market conditions
+    # or the current state of an external register. Keep the review obligation.
+    if (
+        typed
+        and profile.control.calls >= 4
+        and guidance["last_rounds"]
+        and all(
+            re.search(
+                r"外部.{0,12}(?:核实|核对|核验|市场|佐证|确认|查证)|市场供给|市场供应商|市场数据|同类.{0,10}(?:参数|产品).{0,6}(?:比较|对比)",
+                g,
+            )
+            and not re.search(r"尚需检索|未查|补查|原文未取|文件内.{0,6}待查", g)
+            for g in gaps
+        )
+    ):
+        sufficient = True
     if not sufficient:
         return []
     if role == "reporter" and (

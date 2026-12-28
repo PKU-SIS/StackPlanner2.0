@@ -158,7 +158,13 @@ class ResearchControl:
             )
             return {
                 "close_after_followup": bool(
-                    (followup_done and low) or rounds[-2:] == [True, True]
+                    (followup_done and low)
+                    or rounds[-2:] == [True, True]
+                    or (
+                        self.calls >= self.soft_limit
+                        and rounds[-1:] == [True]
+                        and len(last) == 2
+                    )
                 )
                 and not self.failed_queries,
                 "gaps": {key: len(rounds) for key, rounds in self.gap_rounds.items()},

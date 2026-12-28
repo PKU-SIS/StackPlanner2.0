@@ -283,6 +283,8 @@ class EvidenceLedger:
                     }
                 )
                 if included:
+                    manifest[-1]["body_end"] = size + cost
+                    manifest[-1]["body_start"] = size + cost - len(chunk["content"])
                     blocks.append(block)
                     size += cost
                 elif require_references and cid in references:
@@ -333,3 +335,38 @@ class EvidenceLedger:
         }
         temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2))
         temporary.replace(destination)
+
+
+def repeated_bodies(messages, dataset_id, manifest):
+    """Match recovery spans only against complete, same-dataset tool results."""
+    spans = {tuple(m["key"]): m for m in manifest if m["included"]}
+    found = {}
+    for msg in messages:
+        if not isinstance(msg, ToolMessage) or msg.name != "local_search_tool":
+            continue
+        try:
+            obj = json.loads(msg.content)
+        except (ValueError, TypeError):
+            continue
+        if (
+            not isinstance(obj, dict)
+            or obj.get("dataset_id") != dataset_id
+            or not isinstance(obj.get("chunks"), list)
+        ):
+            continue
+        for c in obj["chunks"]:
+            if (
+                not isinstance(c, dict)
+                or not isinstance(c.get("content"), str)
+                or c.get("dataset_id", dataset_id) != dataset_id
+            ):
+                continue
+            key = (
+                dataset_id,
+                str(c.get("document_id") or c.get("doc_id") or ""),
+                str(c.get("id")),
+                hashlib.sha256(c["content"].encode()).hexdigest(),
+            )
+            if key in spans and len(c["content"]) > 64:
+                found[key] = spans[key]
+    return sorted(found.values(), key=lambda m: m["body_start"], reverse=True)
