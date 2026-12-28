@@ -228,6 +228,21 @@ def build_session_prefix_tree_samples(
     return branches, stats
 
 
+# Use the same dependency-free prefix planner as the actor when Harness-RL
+# is installed. Standalone dataset builds must still work without SLIME.
+try:
+    import slime.agent.sp_tito as _shared_tito
+except ModuleNotFoundError as exc:
+    if exc.name not in {"slime", "slime.agent", "slime.agent.sp_tito"}:
+        raise
+    _shared_tito = None
+
+if _shared_tito is not None:
+    normalize_wire_message = _shared_tito.normalize_wire_message
+    merge_leading_system_messages = _shared_tito.merge_leading_system_messages
+    build_session_prefix_tree_samples = _shared_tito.build_session_prefix_tree_samples
+
+
 def load_passed_tasks(eval_dir: Path, finsm_min_f1: float = 0.75) -> set[str]:
     scores_path = eval_dir / "scores.jsonl"
     passed: set[str] = set()
@@ -319,6 +334,7 @@ def main() -> int:
     p.add_argument("--target-central-share", type=float, default=0.35, help="Target sample share for Central in Shared-All dataset")
     p.add_argument("--seed", type=int, default=42)
     args = p.parse_args()
+    print("[TITO]", "shared actor prefix tree" if _shared_tito is not None else "standalone SFT prefix tree")
 
     if args.self_test:
         self_test()
