@@ -11,6 +11,8 @@
 
 本目录下的实际项目、原件、结果和轨迹均被Git忽略，不随源码分发。
 
+在线黑盒轨迹采集（HarnessSFT 数据回流）：在进程环境或 `--env-file` 中设置 `SP_RECORD_INTERFACE_CALLS=1`，每次规则运行会在对应的 `MXX/attempt_XXX/` 目录内额外无损落盘 `interface_calls.jsonl`（中枢及所有子智能体的真实 OpenAI wire 请求/响应，含完整 `tool_call_id`、`action_id`、`session_id`）和 `subagent_outcomes.jsonl`；未设置时零开销。
+
 
 分册投标预处理：`python -m app.experiments.collusion_audit.split_bids --inputs inputs.json --workspace NEW_WORKSPACE` 接受显式排序的投标分册（bid文档用parts:[{source,label},...]代替source）。PDF页面拼接为一份完整投标书，报价表仍单列；原件字节、分册顺序、页码映射和连接处渲染核验独立留存。每份正文视图PDF单独建MinerU知识库；M10/M11/M12的计算与原文工具自动路由至哈希校验的originals-manifest.json，避免将拼接程序的元数据、字体或结构当成投标特征。未启用预处理的项目沿用既有行为。
 

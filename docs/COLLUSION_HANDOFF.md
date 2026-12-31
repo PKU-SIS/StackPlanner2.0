@@ -231,6 +231,7 @@ $WORK/
 ```
 
 每次attempt含模型实际输入/输出、工具调用及结果、原生事件、阶段观察、最终状态、metrics、原生报告，以及model-streams/reporter-streams的可见分片快照。
+在进程环境或 `--env-file` 中开启 `SP_RECORD_INTERFACE_CALLS=1` 时，还会在每次 `attempt_XXX/` 目录内无损落盘 `interface_calls.jsonl` 和 `subagent_outcomes.jsonl`（由模型工厂捕获中枢与全部子智能体的真实 OpenAI wire 请求/响应，供 HarnessSFT 数据回流训练；未开启时零开销）。
 流式快照用于观察中断前输出，不自动补齐报告。图片可能在模型输入日志中以base64形式存在。
 `metrics.json`含角色调用次数、provider输入/输出tokens及耗时；失败尝试也保留已知开销。
 `manifest.json`分别汇总选定成功尝试和全部已记录尝试；preflight独立列出，不重复计入规则成本。

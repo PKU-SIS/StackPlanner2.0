@@ -347,6 +347,7 @@ async def run_attempt(
     from langchain_core.messages import HumanMessage
 
     from deerflow.config.paths import get_paths
+    from deerflow.models.interface_recorder import sp_record_rollout
     from deerflow.runtime.events.store.jsonl import JsonlRunEventStore
     from deerflow.runtime.journal import RunJournal
     from deerflow.sp.runtime import make_sp_agent
@@ -388,6 +389,8 @@ async def run_attempt(
         "__run_journal": journal,
         "__run_abort_event": abort,
     }
+    record_task_id = f"case_{case.case_id:02d}"
+    interface_calls_path = Path(directory) / "interface_calls.jsonl"
     run_config = {
         "configurable": {
             "thread_id": thread_id,
@@ -397,6 +400,9 @@ async def run_attempt(
             "sp_subagent_thinking_enabled": thinking,
             "sp_central_timeout_seconds": scaled_timeout(90),
             "sp_central_retry_timeout_seconds": scaled_timeout(60),
+            "task_id": record_task_id,
+            "benchmark": "tender_audit",
+            "sp_interface_calls_path": str(interface_calls_path),
         },
         "context": context,
         "callbacks": [trace, journal],
@@ -440,6 +446,14 @@ async def run_attempt(
     )
     last_state, error, stop_reason = {}, None, None
     iterator = None
+    record_scope = sp_record_rollout(
+        task_id=record_task_id,
+        benchmark="tender_audit",
+        thread_id=thread_id,
+        run_id=run_id,
+        log_path=interface_calls_path,
+    )
+    record_scope.__enter__()
     try:
         graph = make_sp_agent(run_config, app_config=config, extensions=profile.extensions())
         iterator = graph.astream(
@@ -478,6 +492,7 @@ async def run_attempt(
         stop_reason = stop_reason or ("timeout" if isinstance(exc, TimeoutError) else "execution_error")
         trace.event("audit.failed", error=error, stop_reason=stop_reason)
     finally:
+        record_scope.__exit__(None, None, None)
         abort.set()
         if iterator is not None:
             try:

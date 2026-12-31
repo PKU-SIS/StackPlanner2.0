@@ -148,6 +148,7 @@ async def run_rule_task(
     from app.experiments.tender_audit.runner import experiment_config, runtime_model_settings
     from deerflow.config.app_config import AppConfig
     from deerflow.config.paths import get_paths
+    from deerflow.models.interface_recorder import sp_record_rollout
     from deerflow.runtime.events.store.jsonl import JsonlRunEventStore
     from deerflow.runtime.journal import RunJournal
     from deerflow.sp.runtime import make_sp_agent
@@ -266,6 +267,9 @@ async def run_rule_task(
         "__run_journal": journal,
         "__run_abort_event": abort,
     }
+    project_id = str((profile.manifest or {}).get("project_id") or "").strip()
+    record_task_id = f"{project_id}:{rule['合并规则ID']}" if project_id else str(rule["合并规则ID"])
+    interface_calls_path = Path(directory) / "interface_calls.jsonl"
     run_config = {
         "configurable": {
             "thread_id": thread_id,
@@ -275,6 +279,9 @@ async def run_rule_task(
             "sp_subagent_thinking_enabled": not all_no_thinking,
             "sp_central_timeout_seconds": 180.0,
             "sp_central_retry_timeout_seconds": 120.0,
+            "task_id": record_task_id,
+            "benchmark": "collusion_audit",
+            "sp_interface_calls_path": str(interface_calls_path),
         },
         "context": context,
         "callbacks": [trace, journal],
@@ -370,6 +377,14 @@ async def run_rule_task(
 
     budget = PayloadBudget(trace) if quality_controls else None
     token = CURRENT_BUDGET.set(budget)
+    record_scope = sp_record_rollout(
+        task_id=record_task_id,
+        benchmark="collusion_audit",
+        thread_id=thread_id,
+        run_id=run_id,
+        log_path=interface_calls_path,
+    )
+    record_scope.__enter__()
     state, error, iterator = {}, None, None
     graph_error = None
     try:
@@ -402,6 +417,7 @@ async def run_rule_task(
         graph_error = exc
         trace.event("collusion.failed", error=error)
     finally:
+        record_scope.__exit__(None, None, None)
         CURRENT_BUDGET.reset(token)
         abort.set()
         if iterator is not None:

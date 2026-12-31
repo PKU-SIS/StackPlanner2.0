@@ -26,6 +26,7 @@ from deerflow.agents.thread_state import SandboxState, ThreadDataState, ThreadSt
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
 from deerflow.models import create_chat_model
+from deerflow.models.interface_recorder import record_subagent_completion_async
 from deerflow.runtime.secret_context import ACTIVE_SECRETS_CONTEXT_KEY
 from deerflow.skills.tool_policy import filter_tools_by_skill_allowed_tools
 from deerflow.skills.types import Skill, SkillCategory
@@ -616,6 +617,19 @@ class SubagentExecutor:
             attach_tracing=False,
             **model_kwargs,
         )
+        try:
+            object.__setattr__(
+                model,
+                "_sp_session_meta",
+                {
+                    "role": self.config.name,
+                    "session_id": f"{self.run_id or self.thread_id or 'sub'}::sub::{self.trace_id}",
+                    "thread_id": self.thread_id,
+                    "run_id": self.run_id,
+                },
+            )
+        except Exception:
+            pass
 
         from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
 
@@ -937,6 +951,8 @@ class SubagentExecutor:
         processed_message_count = 0
 
         collector: SubagentTokenCollector | None = None
+        final_state: Any = None
+        final_tools: list[BaseTool] | None = None
         try:
             state, final_tools, deferred_setup = await self._build_initial_state(task)
             agent = self._create_agent(final_tools, deferred_setup=deferred_setup)
@@ -1126,6 +1142,17 @@ class SubagentExecutor:
                 error=str(e),
                 token_usage_records=collector.snapshot_records() if collector is not None else None,
             )
+
+        try:
+            await record_subagent_completion_async(
+                executor=self,
+                task_prompt=task,
+                final_state=final_state,
+                final_tools=final_tools,
+                result=result,
+            )
+        except Exception:
+            logger.debug("Interface/role trace recording failed", exc_info=True)
 
         return result
 
