@@ -227,6 +227,9 @@ async def run(directory, case):
         "configurable": {
             "thread_id": thread,
             "run_id": run_id,
+            "task_id": f"case_{case.case_id:02d}",
+            "benchmark": "tender_audit",
+            "sp_interface_calls_path": str(directory / "interface_calls.jsonl"),
             "user_id": "default",
             "model_name": app.models[0].name,
             "thinking_enabled": True,
@@ -280,8 +283,18 @@ async def run(directory, case):
     error = None
     iterator = None
     stop = None
+    from deerflow.models.interface_recorder import sp_record_rollout
+
     binding = profile.bind()
     binding.__enter__()
+    record_scope = sp_record_rollout(
+        task_id=f"case_{case.case_id:02d}",
+        benchmark="tender_audit",
+        thread_id=thread,
+        run_id=run_id,
+        log_path=directory / "interface_calls.jsonl",
+    )
+    record_scope.__enter__()
     try:
         graph = make_sp_agent(config, app_config=app, extensions=profile.extensions())
         save(directory / "native-policy.json", trace.safe(graph.metadata))
@@ -330,6 +343,7 @@ async def run(directory, case):
                 await iterator.aclose()
             except Exception:
                 pass
+        record_scope.__exit__(None, None, None)
         binding.__exit__(None, None, None)
         trace.close_pending(error or "Run ended without terminal callback")
         await journal.flush()

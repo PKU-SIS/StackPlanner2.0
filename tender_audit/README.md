@@ -90,6 +90,7 @@ python -m tender_audit.run --input tender_audit/local/cases.json \
 | `tool_events.jsonl`、`tool_calls.jsonl`、`tool_raw_results.jsonl` | 工具执行事件、实际检索记录、原始召回响应 |
 | `request_projections.jsonl`、`events.jsonl`、`native-events/`、`final_state.json` | 请求裁剪统计、执行事件和原生最终状态 |
 | `runtime/`、`artifacts/` | 线程工作区及最终产物副本。在工作区的 `outputs/` 下可找到 `evidence-ledger.json` 和各次检索文件 |
+| `interface_calls.jsonl`、`subagent_outcomes.jsonl`（可选） | 启动时设置 `SP_RECORD_INTERFACE_CALLS=1` 时由模型工厂无损录制的全链路 OpenAI 请求/响应与子智能体结果（含完整 `tool_call_id`、`action_id` 与 `session_id`，供 HarnessSFT 训练直接消费；未开启时零开销） |
 
 按实际发生的事件生成日志。日志和输入副本含业务原文，应留在本地受控环境。`.env`、本地配置、`local/` 和运行结果已由 Git 忽略。
 

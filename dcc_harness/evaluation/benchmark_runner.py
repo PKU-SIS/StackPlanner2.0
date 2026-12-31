@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import copy as _clasp_copy
 import dataclasses
 import hashlib
 import json
@@ -11,7 +10,6 @@ import math
 import os
 import threading
 import time
-from contextvars import ContextVar as _ClaspContextVar
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -39,8 +37,6 @@ _CLASP_ACTIVE_ROLLOUT: dict[str, Any] | None = None
 _CLASP_RECORD_LOCK = threading.Lock()
 _CLASP_CALL_SEQ = 0
 _CLASP_SESSION_SEQ: dict[str, int] = {}
-_CLASP_IN_CALL: _ClaspContextVar[bool] = _ClaspContextVar("clasp_in_call", default=False)
-_CLASP_LAST_WIRE_REQ: _ClaspContextVar[dict[str, Any] | None] = _ClaspContextVar("clasp_last_wire_req", default=None)
 
 
 def _interface_recording_enabled() -> bool:
@@ -228,78 +224,7 @@ class _LoopLocalTransport:
                 raise ValueError("model request adapter must return a request object")
         if "api.deepseek.com" not in base_url and "api.openai.com" not in base_url and isinstance(payload, dict):
             _limit_output(payload)
-        if _interface_recording_enabled() and isinstance(payload, dict):
-            _CLASP_LAST_WIRE_REQ.set(_clasp_copy.deepcopy(payload))
         return payload
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
-            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        tok = _CLASP_IN_CALL.set(True)
-        _CLASP_LAST_WIRE_REQ.set(None)
-        try:
-            res = super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
-            if res.generations:
-                gen = res.generations[0]
-                fin = (gen.generation_info or {}).get("finish_reason") or getattr(gen.message, "response_metadata", {}).get("finish_reason")
-                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), gen.message, fin)
-            return res
-        finally:
-            _CLASP_IN_CALL.reset(tok)
-
-    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
-        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
-            return await super()._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        tok = _CLASP_IN_CALL.set(True)
-        _CLASP_LAST_WIRE_REQ.set(None)
-        try:
-            res = await super()._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
-            if res.generations:
-                gen = res.generations[0]
-                fin = (gen.generation_info or {}).get("finish_reason") or getattr(gen.message, "response_metadata", {}).get("finish_reason")
-                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), gen.message, fin)
-            return res
-        finally:
-            _CLASP_IN_CALL.reset(tok)
-
-    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
-        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
-            yield from super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs)
-            return
-        tok = _CLASP_IN_CALL.set(True)
-        _CLASP_LAST_WIRE_REQ.set(None)
-        acc = None
-        completed_clean = False
-        try:
-            for chunk in super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs):
-                acc = chunk if acc is None else acc + chunk
-                yield chunk
-            completed_clean = True
-        finally:
-            if completed_clean and acc is not None:
-                fin = (acc.generation_info or {}).get("finish_reason")
-                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), acc.message, fin)
-            _CLASP_IN_CALL.reset(tok)
-
-    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
-        if not _interface_recording_enabled() or _CLASP_IN_CALL.get():
-            async for chunk in super()._astream(messages, stop=stop, run_manager=run_manager, **kwargs):
-                yield chunk
-            return
-        tok = _CLASP_IN_CALL.set(True)
-        _CLASP_LAST_WIRE_REQ.set(None)
-        acc = None
-        completed_clean = False
-        try:
-            async for chunk in super()._astream(messages, stop=stop, run_manager=run_manager, **kwargs):
-                acc = chunk if acc is None else acc + chunk
-                yield chunk
-            completed_clean = True
-        finally:
-            if completed_clean and acc is not None:
-                fin = (acc.generation_info or {}).get("finish_reason")
-                _clasp_emit_call_record(self, _CLASP_LAST_WIRE_REQ.get(), acc.message, fin)
-            _CLASP_IN_CALL.reset(tok)
 
 
 class BenchmarkChatOpenAI(_LoopLocalTransport, ChatOpenAI):
@@ -573,18 +498,7 @@ async def _run_task(
                 trace.flush()
             os.fsync(trace.fileno())
 
-    global _CLASP_ACTIVE_ROLLOUT, _CLASP_CALL_SEQ
-    if _interface_recording_enabled():
-        with _CLASP_RECORD_LOCK:
-            _CLASP_CALL_SEQ = 0
-            _CLASP_SESSION_SEQ.clear()
-            _CLASP_ACTIVE_ROLLOUT = {
-                "task_id": task.id,
-                "benchmark": task.benchmark,
-                "thread_id": thread_id,
-                "run_id": run_id,
-                "log_path": output_dir / "interface_calls.jsonl",
-            }
+    from deerflow.models.interface_recorder import sp_record_rollout
 
     try:
         inputs = build_inputs(plugin, task.public_input(), thread_id)
@@ -595,7 +509,14 @@ async def _run_task(
             plugin.run_policy() if plugin.run_policy else None
         )
         try:
-            await asyncio.wait_for(execute(), timeout=settings.timeout)
+            with sp_record_rollout(
+                task_id=task.id,
+                benchmark=task.benchmark,
+                thread_id=thread_id,
+                run_id=run_id,
+                log_path=output_dir / "interface_calls.jsonl",
+            ):
+                await asyncio.wait_for(execute(), timeout=settings.timeout)
         finally:
             active_run_policy.reset(token)
         result["native_returned"] = True

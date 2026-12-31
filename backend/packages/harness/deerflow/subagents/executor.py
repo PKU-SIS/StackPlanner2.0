@@ -612,16 +612,16 @@ class SubagentExecutor:
             attach_tracing=False,
             **model_kwargs,
         )
+        session_meta = {
+            "session_id": f"{self.run_id or self.thread_id}::sub::{self.trace_id}",
+            "role": str(self.config.name),
+            "trace_id": str(self.trace_id),
+            "thread_id": self.thread_id,
+            "run_id": self.run_id,
+        }
         try:
-            object.__setattr__(
-                model,
-                "_clasp_session_meta",
-                {
-                    "session_id": f"{self.run_id or self.thread_id}::sub::{self.trace_id}",
-                    "role": str(self.config.name),
-                    "trace_id": str(self.trace_id),
-                },
-            )
+            object.__setattr__(model, "_sp_session_meta", session_meta)
+            object.__setattr__(model, "_clasp_session_meta", session_meta)
         except Exception:
             pass
 
@@ -965,6 +965,8 @@ class SubagentExecutor:
         processed_message_count = 0
 
         collector: SubagentTokenCollector | None = None
+        final_state: Any = None
+        final_tools: list[BaseTool] | None = None
         try:
             state, final_tools, deferred_setup = await self._build_initial_state(task)
             agent = self._create_agent(final_tools, deferred_setup=deferred_setup)
@@ -1136,35 +1138,6 @@ class SubagentExecutor:
             logger.info(f"[trace={self.trace_id}] Subagent {self.config.name} completed async execution")
             token_usage_records = collector.snapshot_records()
             final_result = _extract_final_result(final_state, trace_id=self.trace_id, name=self.config.name)
-            if (os.environ.get("SP_RECORD_ROLE_TRACES") == "1" or os.environ.get("CLASP_RECORD_ROLE_TRACES") == "1") and os.environ.get("DEER_FLOW_HOME"):
-                try:
-                    import json as _json
-                    from pathlib import Path as _Path
-
-                    from langchain_core.utils.function_calling import convert_to_openai_tool as _to_oai_tool
-
-                    _rt_dir = _Path(os.environ["DEER_FLOW_HOME"]) / "role_traces"
-                    _rt_dir.mkdir(parents=True, exist_ok=True)
-                    _msgs_dump = [m.model_dump(mode="json") if hasattr(m, "model_dump") else str(m) for m in (final_state.get("messages") or [])] if isinstance(final_state, Mapping) else []
-                    _tools_dump = []
-                    for _t in final_tools or []:
-                        try:
-                            _tools_dump.append(_to_oai_tool(_t))
-                        except Exception:
-                            pass
-                    _rec = {
-                        "thread_id": self.thread_id,
-                        "run_id": self.run_id,
-                        "trace_id": self.trace_id,
-                        "role": self.config.name,
-                        "final_result": final_result,
-                        "tools": _tools_dump,
-                        "messages": _msgs_dump,
-                    }
-                    with (_rt_dir / f"{self.thread_id or self.trace_id}.jsonl").open("a", encoding="utf-8") as _rf:
-                        _rf.write(_json.dumps(_rec, ensure_ascii=False) + "\n")
-                except Exception:
-                    logger.debug("Role trace recording failed", exc_info=True)
             # A guard hard-stop (token budget or loop detection) does not raise
             # — it strips tool_calls so the run completes with a final answer.
             # ``consume_stop_reason`` on each guard tells us whether that
@@ -1233,6 +1206,15 @@ class SubagentExecutor:
                 token_usage_records=collector.snapshot_records() if collector is not None else None,
             )
 
+        from deerflow.models.interface_recorder import record_subagent_completion_async
+
+        await record_subagent_completion_async(
+            executor=self,
+            task_prompt=task,
+            final_state=final_state,
+            final_tools=final_tools,
+            result=result,
+        )
         return result
 
     def _execute_in_isolated_loop(self, task: str, result_holder: SubagentResult | None = None) -> SubagentResult:
